@@ -304,8 +304,12 @@ class TestPwaAssetsAndSafety(unittest.TestCase):
             'id="reset-zoom-btn"',
             'id="rangeslider-toggle"',
             'data-range="30"',
+            'data-dragmode="zoom"',
+            'data-dragmode="pan"',
         ):
             self.assertIn(token, index_html, f"Contrôle manquant dans index.html : {token}")
+        app_js = (PROJECT_DIR / "site" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("scrollZoom: true", app_js)
 
 
 if __name__ == "__main__":

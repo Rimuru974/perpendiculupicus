@@ -162,6 +162,10 @@
           </div>
 
           <div class="nav-cluster" role="group" aria-label="Navigation graphique">
+            <div class="segmented segmented-sm" role="group" aria-label="Mode du curseur">
+              <button type="button" class="seg-btn active" data-dragmode="zoom">Zoom</button>
+              <button type="button" class="seg-btn" data-dragmode="pan">Déplacer</button>
+            </div>
             <button id="zoom-in-btn" type="button" class="nav-btn" title="Zoomer (+)" aria-label="Zoomer">+</button>
             <button id="zoom-out-btn" type="button" class="nav-btn" title="Dézoomer (−)" aria-label="Dézoomer">−</button>
             <button id="reset-zoom-btn" type="button" class="nav-btn nav-btn-text" title="Réinitialiser la vue">↺ Réinitialiser</button>
@@ -178,7 +182,7 @@
       </div>
 
       <div class="chart-hint">
-        Astuce : glissez sur le graphique pour vous déplacer, utilisez <strong>+ / −</strong> pour zoomer ou <strong>Focus Z-Score</strong> pour masquer le prix BTC.
+        Astuce : sélectionnez une zone pour zoomer, utilisez deux doigts (touchpad/écran) pour zoomer/dézoomer, ou basculez sur <strong>Déplacer</strong>. Double-clic ou <strong>↺ Réinitialiser</strong> pour revenir.
       </div>
 
       <div class="zone-legend">

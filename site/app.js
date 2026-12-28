@@ -18,6 +18,8 @@
     prevShowBtcPrice: true,
     focusZScore: false,
     showRangeSlider: false,
+    dragMode: "zoom",        // "zoom" | "pan"
+    layoutRevision: 0,
     customXRange: null,      // [startIsoDate, endIsoDate] when using + / − zoom buttons
     isLoading: false,
     lastFetchAtMs: 0,
@@ -298,6 +300,9 @@
     document.querySelectorAll("[data-yscale]").forEach((b) => {
       b.classList.toggle("active", b.getAttribute("data-yscale") === state.yScale);
     });
+    document.querySelectorAll("[data-dragmode]").forEach((b) => {
+      b.classList.toggle("active", b.getAttribute("data-dragmode") === state.dragMode);
+    });
   }
 
   function buildSeriesSlice(payload) {
@@ -408,10 +413,13 @@
       ? (isMobile ? 104 : 90)
       : (isMobile ? 68 : 42);
 
+    state.layoutRevision += 1;
+
     const baseLayout = {
       paper_bgcolor: "#0e1420",
       plot_bgcolor: "#0e1420",
-      dragmode: "pan",
+      dragmode: state.dragMode,
+      datarevision: state.layoutRevision,
       font: {
         color: "#cbd5e1",
         family: "-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif",
@@ -446,6 +454,8 @@
       xaxis: {
         gridcolor: "rgba(148, 163, 184, 0.1)",
         zeroline: false,
+        autorange: !state.customXRange,
+        range: state.customXRange ? state.customXRange.slice() : undefined,
         showspikes: !isMobile,
         spikecolor: "rgba(226, 232, 240, 0.35)",
         spikethickness: 1,
@@ -725,7 +735,7 @@
       displaylogo: false,
       displayModeBar: !isMobile,
       modeBarButtonsToRemove: ["lasso2d", "select2d", "autoScale2d"],
-      scrollZoom: false,
+      scrollZoom: true,
     });
   }
 
@@ -912,6 +922,16 @@
         state.yScale = btn.getAttribute("data-yscale");
         if (state.payload) {
           renderChart(state.payload);
+        }
+      });
+    });
+
+    document.querySelectorAll("[data-dragmode]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.dragMode = btn.getAttribute("data-dragmode");
+        syncToolbarState();
+        if (els.mainChart && typeof window.Plotly !== "undefined" && state.payload) {
+          window.Plotly.relayout(els.mainChart, { dragmode: state.dragMode });
         }
       });
     });

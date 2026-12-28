@@ -1,4 +1,4 @@
-const CACHE_NAME = "mvrv-pwa-v3";
+const CACHE_NAME = "mvrv-pwa-v4";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -87,22 +87,20 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Stale-while-revalidate pour l'app shell
+  // Network-first pour l'app shell (mises à jour immédiates en ligne, fallback cache hors-ligne)
   event.respondWith(
     caches.open(CACHE_NAME).then(async (cache) => {
-      const cached = await cache.match(req);
-      const networkPromise = fetch(req)
-        .then((res) => {
-          if (res && res.ok) {
-            cache.put(req, res.clone());
-          }
-          return res;
-        })
-        .catch(() => null);
-      if (cached) return cached;
-      const networkRes = await networkPromise;
-      if (networkRes) return networkRes;
-      return caches.match("./index.html");
+      try {
+        const networkRes = await fetch(req);
+        if (networkRes && networkRes.ok) {
+          cache.put(req, networkRes.clone());
+        }
+        return networkRes;
+      } catch (_err) {
+        const cached = await cache.match(req);
+        if (cached) return cached;
+        return caches.match("./index.html");
+      }
     })
   );
 });
