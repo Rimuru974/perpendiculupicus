@@ -1,12 +1,17 @@
 (() => {
   "use strict";
 
+  const APP_VERSION = "v6";
   const DATA_URL = "./data/mvrv.json";
   const AUTO_CHECK_MS = 30 * 60 * 1000;
   const FOREGROUND_COOLDOWN_MS = 5 * 60 * 1000;
   const GAUGE_MIN = -1.0;
   const GAUGE_MAX = 8.0;
   const DAY_MS = 24 * 60 * 60 * 1000;
+  const TOUCH_UNHOVER_GUARD_MS = 2500;
+  const IS_TOUCH_DEVICE =
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(pointer: coarse)").matches;
 
   const state = {
     payload: null,
@@ -18,9 +23,14 @@
     prevShowBtcPrice: true,
     focusZScore: false,
     showRangeSlider: false,
-    dragMode: "zoom",        // "zoom" | "pan"
+    dragMode: IS_TOUCH_DEVICE ? "inspect" : "zoom", // "inspect" | "zoom" | "pan"
     layoutRevision: 0,
     plotlyEventsBound: false,
+    touchEventsBound: false,
+    lastTouchMs: 0,
+    renderedPrimaryPoints: [],
+    swRegistration: null,
+    swReloaded: false,
     customXRange: null,      // [startIsoDate, endIsoDate] when using + / − zoom buttons
     isLoading: false,
     lastFetchAtMs: 0,
@@ -55,6 +65,7 @@
     zoomOutBtn: document.getElementById("zoom-out-btn"),
     resetZoomBtn: document.getElementById("reset-zoom-btn"),
     rangeSliderToggle: document.getElementById("rangeslider-toggle"),
+    crosshairReadout: document.getElementById("crosshair-readout"),
     mainChart: document.getElementById("main-chart"),
     recentTableBody: document.getElementById("recent-table-body"),
     historyMeta: document.getElementById("history-meta"),
@@ -235,11 +246,11 @@
     }
 
     els.statusText.textContent =
-      `MAJ auto toutes les ${intervalHours} h • Relevé : ${updatedLabel} • Realized Cap au ${fmtDateFr(closed.date)}`;
+      `${APP_VERSION} • MAJ auto ${intervalHours} h • Relevé : ${updatedLabel} • Realized Cap au ${fmtDateFr(closed.date)}`;
     els.historyMeta.textContent =
       `${meta.record_count.toLocaleString("fr-FR")} jours (${fmtDateFr(meta.history_start)} – ${fmtDateFr(meta.history_end)})`;
     els.sourceFootnote.textContent =
-      `Fichier statique généré le ${fmtDateTimeFr(meta.generated_at)} • Sources : ${meta.history_source}` +
+      `${APP_VERSION} • Fichier statique généré le ${fmtDateTimeFr(meta.generated_at)} • Sources : ${meta.history_source}` +
       (live ? ` & spot ${live.source}.` : ".") +
       " Zéro appel API externe depuis cet appareil.";
   }
@@ -304,6 +315,110 @@
     document.querySelectorAll("[data-dragmode]").forEach((b) => {
       b.classList.toggle("active", b.getAttribute("data-dragmode") === state.dragMode);
     });
+    els.mainChart.classList.toggle("mode-inspect", state.dragMode === "inspect");
+  }
+
+  function getPlotlyDragMode() {
+    return state.dragMode === "inspect" ? false : state.dragMode;
+  }
+
+  function zoneColorForZ(z) {
+    if (z === null || z === undefined || !Number.isFinite(z)) return "#94a3b8";
+    if (z < 0.1) return "#22c55e";
+    if (z < 1.5) return "#84cc16";
+    if (z < 3.5) return "#eab308";
+    if (z < 6.0) return "#f97316";
+    return "#ef4444";
+  }
+
+  function buildRenderedPrimaryPoints(slice, live, includeLive) {
+    const points = [];
+    for (let i = 0; i < slice.dates.length; i += 1) {
+      const zVal = state.stdMode === "cumulative" ? slice.zCum[i] : slice.zGlob[i];
+      let yVal = zVal;
+      if (state.view === "caps") yVal = slice.marketCaps[i];
+      else if (state.view === "mvrv") yVal = slice.mvrv[i];
+      if (yVal === null || yVal === undefined || !Number.isFinite(yVal)) continue;
+      points.push({
+        ms: parseIsoDateMs(slice.dates[i]),
+        x: slice.dates[i],
+        y: yVal,
+        price: slice.prices[i],
+        mvrv: slice.mvrv[i],
+        z: zVal,
+        marketCap: slice.marketCaps[i],
+        realizedCap: slice.realizedCaps[i],
+        isLive: false,
+      });
+    }
+    if (includeLive && live) {
+      const liveZ = state.stdMode === "cumulative" ? live.z_score_cumulative : live.z_score_global;
+      let liveY = liveZ;
+      if (state.view === "caps") liveY = live.market_cap_usd;
+      else if (state.view === "mvrv") liveY = live.mvrv;
+      if (liveY !== null && liveY !== undefined && Number.isFinite(liveY)) {
+        const lastDate = points.length ? points[points.length - 1].x : "";
+        const entry = {
+          ms: parseIsoDateMs(live.date),
+          x: live.date,
+          y: liveY,
+          price: live.price_usd,
+          mvrv: live.mvrv,
+          z: liveZ,
+          marketCap: live.market_cap_usd,
+          realizedCap: live.realized_cap_usd,
+          isLive: true,
+        };
+        if (live.date === lastDate && points.length) {
+          points[points.length - 1] = entry;
+        } else if (live.date > lastDate) {
+          points.push(entry);
+        }
+      }
+    }
+    return points;
+  }
+
+  function resetReadout() {
+    if (!els.crosshairReadout) return;
+    els.crosshairReadout.innerHTML =
+      '<span class="readout-idle">Touchez ou survolez la courbe pour placer la croix</span>';
+  }
+
+  function updateReadout(ptInfo) {
+    if (!els.crosshairReadout || !ptInfo) return;
+    const spotTag = ptInfo.isLive ? ' <span class="badge-live">SPOT</span>' : "";
+    const parts = [`<span class="ro-date">${fmtDateFr(ptInfo.x)}${spotTag}</span>`];
+    if (state.view === "zscore") {
+      const col = zoneColorForZ(ptInfo.z);
+      parts.push(
+        `<span class="ro-item">Z-Score : <span class="ro-val" style="color:${col}">${fmtNum(ptInfo.z, 2)}</span></span>`
+      );
+      parts.push(`<span class="ro-item">BTC : <span class="ro-val">${fmtUsd(ptInfo.price, 0)}</span></span>`);
+    } else if (state.view === "caps") {
+      parts.push(`<span class="ro-item">Market : <span class="ro-val" style="color:#f7931a">${fmtCap(ptInfo.marketCap)}</span></span>`);
+      parts.push(`<span class="ro-item">Realized : <span class="ro-val" style="color:#38bdf8">${fmtCap(ptInfo.realizedCap)}</span></span>`);
+    } else {
+      parts.push(`<span class="ro-item">MVRV : <span class="ro-val" style="color:#38bdf8">${fmtNum(ptInfo.mvrv, 2)}x</span></span>`);
+      parts.push(`<span class="ro-item">BTC : <span class="ro-val">${fmtUsd(ptInfo.price, 0)}</span></span>`);
+    }
+    els.crosshairReadout.innerHTML = parts.join("");
+  }
+
+  function findNearestPoint(targetMs) {
+    const pts = state.renderedPrimaryPoints;
+    if (!pts.length || !Number.isFinite(targetMs)) return null;
+    let lo = 0;
+    let hi = pts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (pts[mid].ms < targetMs) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo > 0 && Math.abs(pts[lo - 1].ms - targetMs) < Math.abs(pts[lo].ms - targetMs)) {
+      return pts[lo - 1];
+    }
+    return pts[lo];
   }
 
   function buildSeriesSlice(payload) {
@@ -416,11 +531,12 @@
 
     state.layoutRevision += 1;
     hideCrosshair();
+    state.renderedPrimaryPoints = buildRenderedPrimaryPoints(slice, live, includeLive);
 
     const baseLayout = {
       paper_bgcolor: "#0e1420",
       plot_bgcolor: "#0e1420",
-      dragmode: state.dragMode,
+      dragmode: getPlotlyDragMode(),
       datarevision: state.layoutRevision,
       hoverdistance: 50,
       font: {
@@ -741,6 +857,7 @@
 
     ensureCrosshairOverlay();
     bindPlotlyCrosshairEvents();
+    bindTouchCrosshairEvents();
   }
 
   function ensureCrosshairOverlay() {
@@ -759,7 +876,7 @@
 
       const dot = document.createElementNS(ns, "circle");
       dot.classList.add("crosshair-dot");
-      dot.setAttribute("r", "5");
+      dot.setAttribute("r", "5.5");
 
       svg.appendChild(vLine);
       svg.appendChild(hLine);
@@ -769,40 +886,7 @@
     return svg;
   }
 
-  function hideCrosshair() {
-    const svg = els.mainChart.querySelector(".crosshair-overlay");
-    if (svg) {
-      svg.classList.add("hidden");
-    }
-  }
-
-  function updateCrosshairFromHover(eventData) {
-    if (!eventData || !Array.isArray(eventData.points) || !eventData.points.length) {
-      hideCrosshair();
-      return;
-    }
-
-    // Priorité à la courbe principale de l'axe gauche (MVRV Z-Score / Market Cap / Ratio MVRV)
-    const primaryLinePt = eventData.points.find(
-      (p) => p.yaxis && p.yaxis._id === "y" && p.data && p.data.mode === "lines"
-    );
-    const primaryAxisPt = eventData.points.find((p) => p.yaxis && p.yaxis._id === "y");
-    const pt = primaryLinePt || primaryAxisPt || eventData.points[0];
-
-    if (!pt || !pt.xaxis || !pt.yaxis) {
-      hideCrosshair();
-      return;
-    }
-
-    const xRaw = typeof pt.xaxis.d2p === "function" ? pt.xaxis.d2p(pt.x) : pt.xaxis.l2p(pt.x);
-    const yRaw = typeof pt.yaxis.d2p === "function" ? pt.yaxis.d2p(pt.y) : pt.yaxis.l2p(pt.y);
-    const left = pt.xaxis._offset;
-    const right = left + pt.xaxis._length;
-    const top = pt.yaxis._offset;
-    const bottom = top + pt.yaxis._length;
-    const px = left + xRaw;
-    const py = top + yRaw;
-
+  function drawCrosshair(px, py, left, right, top, bottom) {
     if (
       !Number.isFinite(px) ||
       !Number.isFinite(py) ||
@@ -840,12 +924,162 @@
     svg.classList.remove("hidden");
   }
 
+  function hideCrosshair() {
+    const svg = els.mainChart.querySelector(".crosshair-overlay");
+    if (svg) {
+      svg.classList.add("hidden");
+    }
+    resetReadout();
+  }
+
+  function updateCrosshairAtClientPoint(clientX, clientY) {
+    const fullLayout = els.mainChart && els.mainChart._fullLayout;
+    if (!fullLayout || !fullLayout.xaxis || !fullLayout.yaxis || !state.renderedPrimaryPoints.length) {
+      return;
+    }
+
+    const xa = fullLayout.xaxis;
+    const ya = fullLayout.yaxis;
+    const rect = els.mainChart.getBoundingClientRect();
+    const left = xa._offset;
+    const right = left + xa._length;
+    const top = ya._offset;
+    const bottom = top + ya._length;
+    const relX = clientX - rect.left;
+    const relY = clientY - rect.top;
+
+    if (relX < left - 12 || relX > right + 12 || relY < top - 16 || relY > bottom + 16) {
+      return;
+    }
+
+    const clampedRelX = clamp(relX - left, 0, xa._length);
+    let targetMs = NaN;
+    if (typeof xa.p2l === "function") {
+      const raw = xa.p2l(clampedRelX);
+      if (typeof raw === "number" && Number.isFinite(raw)) {
+        targetMs = raw;
+      }
+    }
+    if (!Number.isFinite(targetMs) && typeof xa.p2d === "function") {
+      const rawDate = xa.p2d(clampedRelX);
+      targetMs = parseIsoDateMs(String(rawDate));
+    }
+
+    const ptInfo = findNearestPoint(targetMs);
+    if (!ptInfo) return;
+
+    const xRaw = typeof xa.d2p === "function" ? xa.d2p(ptInfo.x) : xa.l2p(ptInfo.ms);
+    const yRaw = typeof ya.d2p === "function" ? ya.d2p(ptInfo.y) : ya.l2p(ptInfo.y);
+    const px = left + xRaw;
+    const py = top + yRaw;
+
+    drawCrosshair(px, py, left, right, top, bottom);
+    updateReadout(ptInfo);
+  }
+
+  function updateCrosshairFromHover(eventData) {
+    if (!eventData || !Array.isArray(eventData.points) || !eventData.points.length) {
+      if (Date.now() - state.lastTouchMs > TOUCH_UNHOVER_GUARD_MS) {
+        hideCrosshair();
+      }
+      return;
+    }
+
+    const primaryLinePt = eventData.points.find(
+      (p) => p.yaxis && p.yaxis._id === "y" && p.data && p.data.mode === "lines"
+    );
+    const primaryAxisPt = eventData.points.find((p) => p.yaxis && p.yaxis._id === "y");
+    const pt = primaryLinePt || primaryAxisPt || eventData.points[0];
+
+    if (!pt || !pt.xaxis || !pt.yaxis) {
+      return;
+    }
+
+    const xRaw = typeof pt.xaxis.d2p === "function" ? pt.xaxis.d2p(pt.x) : pt.xaxis.l2p(pt.x);
+    const yRaw = typeof pt.yaxis.d2p === "function" ? pt.yaxis.d2p(pt.y) : pt.yaxis.l2p(pt.y);
+    const left = pt.xaxis._offset;
+    const right = left + pt.xaxis._length;
+    const top = pt.yaxis._offset;
+    const bottom = top + pt.yaxis._length;
+
+    drawCrosshair(left + xRaw, top + yRaw, left, right, top, bottom);
+    const ptInfo = findNearestPoint(parseIsoDateMs(String(pt.x)));
+    if (ptInfo) {
+      updateReadout(ptInfo);
+    }
+  }
+
   function bindPlotlyCrosshairEvents() {
     if (state.plotlyEventsBound || typeof els.mainChart.on !== "function") return;
     state.plotlyEventsBound = true;
     els.mainChart.on("plotly_hover", updateCrosshairFromHover);
-    els.mainChart.on("plotly_unhover", hideCrosshair);
-    els.mainChart.on("plotly_relayout", hideCrosshair);
+    els.mainChart.on("plotly_click", updateCrosshairFromHover);
+    els.mainChart.on("plotly_unhover", () => {
+      // Sur Android, l'événement unhover synthétique suit parfois immédiatement le tap
+      if (Date.now() - state.lastTouchMs > TOUCH_UNHOVER_GUARD_MS) {
+        hideCrosshair();
+      }
+    });
+    els.mainChart.on("plotly_relayout", () => {
+      if (Date.now() - state.lastTouchMs > 600) {
+        hideCrosshair();
+      }
+    });
+  }
+
+  function bindTouchCrosshairEvents() {
+    if (state.touchEventsBound) return;
+    state.touchEventsBound = true;
+
+    els.mainChart.addEventListener(
+      "touchstart",
+      (event) => {
+        if (!event.touches || !event.touches.length) return;
+        if (event.touches.length >= 2) {
+          hideCrosshair();
+          return;
+        }
+        state.lastTouchMs = Date.now();
+        const t = event.touches[0];
+        updateCrosshairAtClientPoint(t.clientX, t.clientY);
+      },
+      { passive: true, capture: true }
+    );
+
+    els.mainChart.addEventListener(
+      "touchmove",
+      (event) => {
+        if (!event.touches || !event.touches.length) return;
+        if (event.touches.length >= 2) {
+          hideCrosshair();
+          return;
+        }
+        if (state.dragMode !== "inspect") return;
+        event.preventDefault();
+        state.lastTouchMs = Date.now();
+        const t = event.touches[0];
+        updateCrosshairAtClientPoint(t.clientX, t.clientY);
+      },
+      { passive: false, capture: true }
+    );
+
+    els.mainChart.addEventListener(
+      "touchend",
+      () => {
+        state.lastTouchMs = Date.now();
+      },
+      { passive: true, capture: true }
+    );
+
+    document.addEventListener(
+      "touchstart",
+      (event) => {
+        if (!els.mainChart.contains(event.target)) {
+          hideCrosshair();
+        }
+      },
+      { passive: true }
+    );
   }
 
   function getActiveDateRange() {
@@ -955,8 +1189,20 @@
 
   function setupPwa() {
     if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        if (state.swReloaded) return;
+        state.swReloaded = true;
+        window.location.reload();
+      });
+
       window.addEventListener("load", () => {
-        navigator.serviceWorker.register("./sw.js").catch(() => {});
+        navigator.serviceWorker
+          .register("./sw.js")
+          .then((reg) => {
+            state.swRegistration = reg;
+            reg.update().catch(() => {});
+          })
+          .catch(() => {});
       });
     }
 
@@ -991,6 +1237,9 @@
 
   function bindControls() {
     els.refreshBtn.addEventListener("click", () => {
+      if (state.swRegistration) {
+        state.swRegistration.update().catch(() => {});
+      }
       if (!state.isLoading) {
         loadData(true);
       }
@@ -1040,7 +1289,7 @@
         state.dragMode = btn.getAttribute("data-dragmode");
         syncToolbarState();
         if (els.mainChart && typeof window.Plotly !== "undefined" && state.payload) {
-          window.Plotly.relayout(els.mainChart, { dragmode: state.dragMode });
+          window.Plotly.relayout(els.mainChart, { dragmode: getPlotlyDragMode() });
         }
       });
     });
@@ -1067,12 +1316,16 @@
     els.resetZoomBtn.addEventListener("click", resetZoom);
 
     document.addEventListener("visibilitychange", () => {
-      if (
-        document.visibilityState === "visible" &&
-        !state.isLoading &&
-        Date.now() - state.lastFetchAtMs > FOREGROUND_COOLDOWN_MS
-      ) {
-        loadData(true);
+      if (document.visibilityState === "visible") {
+        if (state.swRegistration) {
+          state.swRegistration.update().catch(() => {});
+        }
+        if (
+          !state.isLoading &&
+          Date.now() - state.lastFetchAtMs > FOREGROUND_COOLDOWN_MS
+        ) {
+          loadData(true);
+        }
       }
     });
 

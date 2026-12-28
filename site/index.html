@@ -14,9 +14,9 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./styles.css?v=6" />
   <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" defer></script>
-  <script src="./app.js" defer></script>
+  <script src="./app.js?v=6" defer></script>
 </head>
 <body>
   <div class="app-shell">
@@ -163,6 +163,7 @@
 
           <div class="nav-cluster" role="group" aria-label="Navigation graphique">
             <div class="segmented segmented-sm" role="group" aria-label="Mode du curseur">
+              <button type="button" class="seg-btn" data-dragmode="inspect">Curseur</button>
               <button type="button" class="seg-btn active" data-dragmode="zoom">Zoom</button>
               <button type="button" class="seg-btn" data-dragmode="pan">Déplacer</button>
             </div>
@@ -171,10 +172,14 @@
             <button id="reset-zoom-btn" type="button" class="nav-btn nav-btn-text" title="Réinitialiser la vue">↺ Réinitialiser</button>
             <label class="toggle-check toggle-compact" title="Afficher le curseur de période sous le graphique">
               <input type="checkbox" id="rangeslider-toggle" />
-              <span>Curseur</span>
+              <span>Curseur période</span>
             </label>
           </div>
         </div>
+      </div>
+
+      <div id="crosshair-readout" class="crosshair-readout tabular" aria-live="polite">
+        <span class="readout-idle">Touchez ou survolez la courbe pour placer la croix</span>
       </div>
 
       <div id="main-chart" class="chart-container" aria-live="polite">
@@ -182,7 +187,7 @@
       </div>
 
       <div class="chart-hint">
-        Astuce : sélectionnez une zone pour zoomer, utilisez deux doigts (touchpad/écran) pour zoomer/dézoomer, ou basculez sur <strong>Déplacer</strong>. Double-clic ou <strong>↺ Réinitialiser</strong> pour revenir.
+        Astuce : en mode <strong>Curseur</strong>, glissez avec <strong>1 doigt</strong> pour déplacer la croix (+). Mode <strong>Zoom</strong> : sélectionnez une zone ou pincez à <strong>2 doigts</strong>. <strong>↺ Réinitialiser</strong> pour revenir.
       </div>
 
       <div class="zone-legend">

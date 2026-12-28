@@ -617,6 +617,39 @@ body {
   margin: 0;
 }
 
+.crosshair-readout {
+  min-height: 34px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 6px 12px;
+  margin-bottom: 8px;
+  border-radius: 9px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text);
+}
+
+.crosshair-readout .readout-idle {
+  color: var(--text-dim);
+}
+
+.crosshair-readout .ro-date {
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.crosshair-readout .ro-item {
+  color: var(--text-muted);
+}
+
+.crosshair-readout .ro-val {
+  font-weight: 700;
+  color: #f8fafc;
+}
+
 .chart-container {
   width: 100%;
   height: 500px;
@@ -625,6 +658,13 @@ body {
   background: #0e1420;
   border: 1px solid var(--border);
   position: relative;
+  touch-action: pan-y;
+}
+
+.chart-container.mode-inspect,
+.chart-container.mode-inspect .nsewdrag,
+.chart-container.mode-inspect .dragcover {
+  touch-action: none !important;
 }
 
 .crosshair-overlay {

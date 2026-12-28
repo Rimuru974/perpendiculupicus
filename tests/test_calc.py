@@ -304,8 +304,10 @@ class TestPwaAssetsAndSafety(unittest.TestCase):
             'id="reset-zoom-btn"',
             'id="rangeslider-toggle"',
             'data-range="30"',
+            'data-dragmode="inspect"',
             'data-dragmode="zoom"',
             'data-dragmode="pan"',
+            'id="crosshair-readout"',
         ):
             self.assertIn(token, index_html, f"Contrôle manquant dans index.html : {token}")
         app_js = (PROJECT_DIR / "site" / "app.js").read_text(encoding="utf-8")
@@ -313,6 +315,9 @@ class TestPwaAssetsAndSafety(unittest.TestCase):
         self.assertNotIn("showspikes: !isMobile", app_js)
         self.assertIn("crosshair-overlay", app_js)
         self.assertIn("plotly_hover", app_js)
+        self.assertIn("touchstart", app_js)
+        self.assertIn("touchmove", app_js)
+        self.assertIn("controllerchange", app_js)
 
 
 if __name__ == "__main__":
