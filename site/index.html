@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0f17" />
+  <meta name="description" content="Suivi du MVRV Z-Score du Bitcoin mis à jour automatiquement toutes les 2 heures, installable sur Android." />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="MVRV Z-Score" />
+  <title>Bitcoin MVRV Z-Score</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" defer></script>
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand-group">
+        <img class="brand-icon" src="./icons/icon-192.png" alt="Logo Bitcoin MVRV Z-Score" width="44" height="44" />
+        <div class="brand-text">
+          <h1>Bitcoin MVRV Z-Score</h1>
+          <div class="status-row">
+            <span id="status-dot" class="status-dot loading" aria-hidden="true"></span>
+            <span id="status-text" class="status-text">Chargement des dernières données pré-calculées…</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button id="install-btn" type="button" class="btn btn-install hidden">
+          <span>Installer l’app</span>
+        </button>
+
+        <button id="refresh-btn" type="button" class="btn btn-primary">
+          <span class="btn-spinner" aria-hidden="true"></span>
+          <span>Actualiser</span>
+        </button>
+
+        <a href="./data/btc_mvrv_zscore.csv" class="btn btn-secondary" download="btc_mvrv_zscore.csv">
+          CSV
+        </a>
+      </div>
+    </header>
+
+    <div id="warning-banner" class="warning-banner hidden" role="alert"></div>
+
+    <section class="kpi-grid" aria-label="Indicateurs clés">
+      <article class="kpi-card kpi-highlight">
+        <div class="kpi-header">
+          <div class="kpi-title-stack">
+            <span class="kpi-label">MVRV Z-Score</span>
+            <span id="kpi-z-mode" class="meta-chip math-chip">σ cum.</span>
+          </div>
+          <span id="kpi-zone-pill" class="zone-pill">—</span>
+        </div>
+        <div id="kpi-z-value" class="kpi-value tabular">—</div>
+        <div id="kpi-z-sub" class="kpi-sub">Variation vs dernière clôture : —</div>
+      </article>
+
+      <article class="kpi-card">
+        <div class="kpi-header">
+          <span class="kpi-label">Prix BTC</span>
+          <span id="kpi-price-source" class="meta-chip">—</span>
+        </div>
+        <div id="kpi-price-value" class="kpi-value tabular">—</div>
+        <div id="kpi-price-sub" class="kpi-sub">vs dernière clôture : —</div>
+      </article>
+
+      <article class="kpi-card">
+        <div class="kpi-header">
+          <span class="kpi-label">Ratio MVRV</span>
+        </div>
+        <div id="kpi-mvrv-value" class="kpi-value tabular">—</div>
+        <div id="kpi-realized-price" class="kpi-sub tabular">Prix réalisé : —</div>
+      </article>
+
+      <article class="kpi-card">
+        <div class="kpi-header">
+          <span class="kpi-label">Market Cap</span>
+        </div>
+        <div id="kpi-mc-value" class="kpi-value tabular">—</div>
+        <div id="kpi-caps-sub" class="kpi-sub tabular">Realized : — • <span class="math-sym">σ</span> : —</div>
+      </article>
+    </section>
+
+    <section class="card chart-card">
+      <div class="chart-toolbar">
+        <div class="segmented" role="group" aria-label="Vue du graphique">
+          <button type="button" class="seg-btn active" data-view="zscore">Z-Score</button>
+          <button type="button" class="seg-btn" data-view="caps">Market vs Realized</button>
+          <button type="button" class="seg-btn" data-view="mvrv">Ratio MVRV</button>
+        </div>
+
+        <div class="chart-right-controls">
+          <div id="std-mode-group" class="segmented segmented-sm" role="group" aria-label="Mode d'écart-type">
+            <button type="button" class="seg-btn active" data-std="cumulative"><span class="math-sym">σ</span> Cumulatif</button>
+            <button type="button" class="seg-btn" data-std="global"><span class="math-sym">σ</span> Global</button>
+          </div>
+
+          <label class="toggle-check" id="spike-2010-label">
+            <input type="checkbox" id="spike-2010-toggle" />
+            <span>Inclure pic 2010</span>
+          </label>
+
+          <label class="toggle-check" id="btc-overlay-label">
+            <input type="checkbox" id="btc-overlay-toggle" checked />
+            <span>Prix BTC (log)</span>
+          </label>
+
+          <div class="segmented segmented-sm" role="group" aria-label="Période">
+            <button type="button" class="seg-btn" data-range="90">90J</button>
+            <button type="button" class="seg-btn" data-range="365">1A</button>
+            <button type="button" class="seg-btn" data-range="730">2A</button>
+            <button type="button" class="seg-btn" data-range="1460">4A</button>
+            <button type="button" class="seg-btn active" data-range="all">Tout</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="main-chart" class="chart-container" aria-live="polite">
+        <div class="chart-placeholder">Chargement de la courbe historique…</div>
+      </div>
+
+      <div class="zone-legend">
+        <span class="legend-item"><i class="swatch swatch-green"></i><strong>Zone verte (&lt; 0,1)</strong> — Sous-évalué</span>
+        <span class="legend-item"><i class="swatch swatch-lime"></i><strong>0,1 – 1,5</strong> — Accumulation</span>
+        <span class="legend-item"><i class="swatch swatch-yellow"></i><strong>1,5 – 3,5</strong> — Expansion</span>
+        <span class="legend-item"><i class="swatch swatch-orange"></i><strong>3,5 – 6,0</strong> — Euphorie</span>
+        <span class="legend-item"><i class="swatch swatch-red"></i><strong>Zone rouge (&gt; 6,0)</strong> — Surchauffe</span>
+        <span class="legend-item"><i class="swatch swatch-live"></i><strong>Dernier relevé</strong> — Spot pré-calculé</span>
+      </div>
+    </section>
+
+    <section class="bottom-grid">
+      <article class="card">
+        <div class="card-head">
+          <h2>Historique récent</h2>
+          <span class="card-meta" id="history-meta">—</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Date (UTC)</th>
+                <th class="num">Prix BTC</th>
+                <th class="num">Realized</th>
+                <th class="num">MVRV</th>
+                <th class="num">Z-Score</th>
+              </tr>
+            </thead>
+            <tbody id="recent-table-body">
+              <tr>
+                <td colspan="5" class="muted center">Chargement…</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </article>
+
+      <article class="card methodology-card">
+        <div class="card-head">
+          <h2>Méthodologie &amp; Architecture 0 €</h2>
+          <span class="card-meta">MAJ auto toutes les 2 h</span>
+        </div>
+
+        <div class="formula-box">
+          <code>MVRV Z-Score = (Market Cap − Realized Cap) / σ(Market Cap)</code>
+        </div>
+
+        <ul class="method-list">
+          <li>
+            <strong>Données on-chain quotidiennes :</strong> issues gratuitement de
+            <em>Coin Metrics Community API</em> (<code>PriceUSD</code>, <code>CapMrktCurUSD</code>,
+            <code>CapMVRVCur</code>, <code>SplyCur</code>) depuis juillet 2010. La <em>Realized Cap</em> est
+            reconstruite exactement via <code>CapMrktCurUSD / CapMVRVCur</code>.
+          </li>
+          <li>
+            <strong>Zéro appel API depuis votre téléphone :</strong> un seul robot cloud (GitHub Actions)
+            met à jour le fichier statique <code>mvrv.json</code> <strong>toutes les 2 heures</strong>
+            (12 appels/jour au total, même avec 1 000+ utilisateurs). Le bouton <strong>Actualiser</strong>
+            recharge uniquement ce dernier relevé publié.
+          </li>
+          <li>
+            <strong>Installer sur Android :</strong> ouvrez cette page dans <strong>Chrome</strong> →
+            appuyez sur <strong>Installer l’app</strong> (ou menu <strong>⋮</strong> →
+            <em>Installer l’application</em>) pour l’avoir en plein écran sur votre écran d’accueil, avec mode hors-ligne.
+          </li>
+        </ul>
+
+        <div class="source-footnote" id="source-footnote">
+          Sources : Coin Metrics Community API &amp; prix spot public (pré-calculé côté cloud).
+        </div>
+      </article>
+    </section>
+  </div>
+</body>
+</html>
