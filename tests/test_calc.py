@@ -282,6 +282,14 @@ class TestPwaAssetsAndSafety(unittest.TestCase):
         for host in forbidden_client_apis:
             self.assertNotIn(host, app_js, f"Appel API externe interdit côté client : {host}")
 
+    def test_anti_indexing_enabled(self) -> None:
+        site_dir = PROJECT_DIR / "site"
+        robots_txt = (site_dir / "robots.txt").read_text(encoding="utf-8")
+        self.assertIn("User-agent: *", robots_txt)
+        self.assertIn("Disallow: /", robots_txt)
+        index_html = (site_dir / "index.html").read_text(encoding="utf-8")
+        self.assertIn('name="robots" content="noindex, nofollow, noarchive"', index_html)
+
 
 if __name__ == "__main__":
     unittest.main()

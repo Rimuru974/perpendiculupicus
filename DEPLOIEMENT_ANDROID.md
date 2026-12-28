@@ -11,7 +11,7 @@ Ce guide permet de mettre **Bitcoin MVRV Z-Score** en ligne sur **GitHub Pages +
 
 1. Connecte-toi (ou crée un compte gratuit) sur [github.com](https://github.com) — aucune carte bancaire demandée.
 2. Clique sur **New repository** (le bouton `+` en haut à droite).
-3. Nomme le dépôt : **`btc-mvrv-zscore`**.
+3. Nomme le dépôt : **`perpendiculupicus`**.
 4. Sélectionne **Public** *(obligatoire pour GitHub Pages & GitHub Actions gratuits)*.
 5. **Ne coche pas** « Add a README » / « .gitignore » (ils sont déjà prêts dans ton dossier).
 6. Clique sur **Create repository**.
@@ -24,7 +24,7 @@ Dans l'app **Terminal** de ton Mac, copie-colle ces 3 lignes (en remplaçant `TO
 
 ```bash
 cd /Users/sebastienbrigy/.gemini/antigravity/scratch/btc-mvrv-zscore
-git remote add origin https://github.com/TON-PSEUDO/btc-mvrv-zscore.git
+git remote add origin https://github.com/TON-PSEUDO/perpendiculupicus.git
 git push -u origin main
 ```
 
@@ -45,15 +45,15 @@ git push -u origin main
 4. Patiente ~30 secondes : une coche verte apparaît ✅.
 5. Ton application est maintenant en ligne sur :
    ```text
-   https://TON-PSEUDO.github.io/btc-mvrv-zscore/
+   https://TON-PSEUDO.github.io/perpendiculupicus/
    ```
-   *(Elle se mettra désormais à jour automatiquement toutes les 2 heures, sans rien faire.)*
+   *(Elle se mettra désormais à jour automatiquement toutes les 2 heures, sans rien faire. Un fichier `robots.txt` et une balise `noindex` sont déjà inclus pour éviter l'indexation par les moteurs de recherche.)*
 
 ---
 
 ## Étape 5 — Installer l'application sur ton téléphone Android
 
-1. Ouvre **`https://TON-PSEUDO.github.io/btc-mvrv-zscore/`** dans **Google Chrome** sur Android.
+1. Ouvre **`https://TON-PSEUDO.github.io/perpendiculupicus/`** dans **Google Chrome** sur Android.
 2. Appuie sur le bouton orange **Installer l’app** en haut de la page  
    *(ou bien sur le menu **`⋮`** en haut à droite de Chrome → **Installer l'application** / **Ajouter à l'écran d'accueil**)*.
 3. Valide **Installer** : l'icône **MVRV Z-Score** apparaît sur ton écran d'accueil et s'ouvre en plein écran comme une application native.
