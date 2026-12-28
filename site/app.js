@@ -2,16 +2,23 @@
   "use strict";
 
   const DATA_URL = "./data/mvrv.json";
-  const AUTO_CHECK_MS = 30 * 60 * 1000;      // Relecture passive du fichier statique toutes les 30 min
-  const FOREGROUND_COOLDOWN_MS = 5 * 60 * 1000; // Anti-spam lors du retour au premier plan
+  const AUTO_CHECK_MS = 30 * 60 * 1000;
+  const FOREGROUND_COOLDOWN_MS = 5 * 60 * 1000;
+  const GAUGE_MIN = -1.0;
+  const GAUGE_MAX = 8.0;
+  const DAY_MS = 24 * 60 * 60 * 1000;
 
   const state = {
     payload: null,
     view: "zscore",          // "zscore" | "caps" | "mvrv"
     stdMode: "cumulative",   // "cumulative" | "global"
-    range: "all",            // "90" | "365" | "730" | "1460" | "all"
+    range: "all",            // "30" | "90" | "365" | "730" | "1460" | "all"
+    yScale: "auto",          // "auto" | "low" | "cycles" | "full"
     showBtcPrice: true,
-    includeSpike2010: false,
+    prevShowBtcPrice: true,
+    focusZScore: false,
+    showRangeSlider: false,
+    customXRange: null,      // [startIsoDate, endIsoDate] when using + / − zoom buttons
     isLoading: false,
     lastFetchAtMs: 0,
     deferredInstallPrompt: null,
@@ -34,11 +41,17 @@
     kpiRealizedPrice: document.getElementById("kpi-realized-price"),
     kpiMcValue: document.getElementById("kpi-mc-value"),
     kpiCapsSub: document.getElementById("kpi-caps-sub"),
+    gaugeMarker: document.getElementById("gauge-marker"),
+    gaugeReadout: document.getElementById("gauge-readout"),
+    focusZScoreBtn: document.getElementById("focus-zscore-btn"),
     stdModeGroup: document.getElementById("std-mode-group"),
-    spike2010Label: document.getElementById("spike-2010-label"),
-    spike2010Toggle: document.getElementById("spike-2010-toggle"),
+    yScaleGroup: document.getElementById("yscale-group"),
     btcOverlayLabel: document.getElementById("btc-overlay-label"),
     btcOverlayToggle: document.getElementById("btc-overlay-toggle"),
+    zoomInBtn: document.getElementById("zoom-in-btn"),
+    zoomOutBtn: document.getElementById("zoom-out-btn"),
+    resetZoomBtn: document.getElementById("reset-zoom-btn"),
+    rangeSliderToggle: document.getElementById("rangeslider-toggle"),
     mainChart: document.getElementById("main-chart"),
     recentTableBody: document.getElementById("recent-table-body"),
     historyMeta: document.getElementById("history-meta"),
@@ -94,6 +107,18 @@
     }).format(d);
   }
 
+  function parseIsoDateMs(isoDate) {
+    return Date.parse(`${isoDate.slice(0, 10)}T00:00:00Z`);
+  }
+
+  function msToIsoDate(ms) {
+    return new Date(ms).toISOString().slice(0, 10);
+  }
+
+  function clamp(val, min, max) {
+    return Math.min(Math.max(val, min), max);
+  }
+
   function showWarning(message) {
     if (!message) {
       els.warningBanner.classList.add("hidden");
@@ -126,6 +151,30 @@
     return payload.live || payload.latest_closed;
   }
 
+  function updateGauge(zVal, zone) {
+    if (zVal === null || zVal === undefined || !Number.isFinite(zVal)) {
+      els.gaugeReadout.textContent = "Indisponible";
+      return;
+    }
+    const pct = clamp(((zVal - GAUGE_MIN) / (GAUGE_MAX - GAUGE_MIN)) * 100, 1.5, 98.5);
+    els.gaugeMarker.style.left = `${pct.toFixed(2)}%`;
+
+    let hint = "";
+    if (zVal < 0.1) {
+      hint = `Sortie zone verte à +${fmtNum(0.1 - zVal, 2)}`;
+    } else if (zVal < 1.5) {
+      hint = `Zone neutre à +${fmtNum(1.5 - zVal, 2)}`;
+    } else if (zVal < 3.5) {
+      hint = `Zone euphorie à +${fmtNum(3.5 - zVal, 2)}`;
+    } else if (zVal < 6.0) {
+      hint = `Zone rouge à +${fmtNum(6.0 - zVal, 2)}`;
+    } else {
+      hint = "Au-dessus du seuil historique 6,0";
+    }
+
+    els.gaugeReadout.textContent = `Actuel : ${fmtNum(zVal, 2)} • ${(zone && zone.label) || "—"} • ${hint}`;
+  }
+
   function updateKpis(payload) {
     const meta = payload.meta || {};
     const live = payload.live;
@@ -144,6 +193,8 @@
     els.kpiZonePill.style.color = zone.color;
     els.kpiZonePill.style.borderColor = hexToRgba(zone.color, 0.55);
     els.kpiZonePill.style.backgroundColor = hexToRgba(zone.color, 0.14);
+
+    updateGauge(zVal, zone);
 
     if (live && live.z_score_delta_24h !== null && live.z_score_delta_24h !== undefined) {
       const cls = live.z_score_delta_24h >= 0 ? "delta-pos" : "delta-neg";
@@ -225,12 +276,46 @@
       .join("");
   }
 
+  function syncToolbarState() {
+    els.focusZScoreBtn.classList.toggle("active", state.focusZScore);
+    els.focusZScoreBtn.setAttribute("aria-pressed", String(state.focusZScore));
+    els.btcOverlayToggle.checked = state.showBtcPrice;
+    els.rangeSliderToggle.checked = state.showRangeSlider;
+
+    els.stdModeGroup.classList.toggle("hidden", state.view !== "zscore");
+    els.yScaleGroup.classList.toggle("hidden", state.view !== "zscore");
+    els.btcOverlayLabel.classList.toggle("hidden", state.view === "caps");
+
+    document.querySelectorAll("[data-view]").forEach((b) => {
+      b.classList.toggle("active", b.getAttribute("data-view") === state.view);
+    });
+    document.querySelectorAll("[data-std]").forEach((b) => {
+      b.classList.toggle("active", b.getAttribute("data-std") === state.stdMode);
+    });
+    document.querySelectorAll("[data-range]").forEach((b) => {
+      b.classList.toggle("active", !state.customXRange && b.getAttribute("data-range") === state.range);
+    });
+    document.querySelectorAll("[data-yscale]").forEach((b) => {
+      b.classList.toggle("active", b.getAttribute("data-yscale") === state.yScale);
+    });
+  }
+
   function buildSeriesSlice(payload) {
     const s = payload.series;
     const total = s.dates.length;
     let startIdx = 0;
+    let endIdx = total;
 
-    if (state.range !== "all") {
+    if (state.customXRange) {
+      const [startDate, endDate] = state.customXRange;
+      startIdx = s.dates.findIndex((d) => d >= startDate);
+      if (startIdx < 0) startIdx = 0;
+      let lastIdx = total - 1;
+      while (lastIdx > startIdx && s.dates[lastIdx] > endDate) {
+        lastIdx -= 1;
+      }
+      endIdx = Math.min(total, lastIdx + 1);
+    } else if (state.range !== "all") {
       const days = parseInt(state.range, 10);
       if (Number.isFinite(days) && days > 0 && total > days) {
         startIdx = total - days;
@@ -238,14 +323,62 @@
     }
 
     return {
-      dates: s.dates.slice(startIdx),
-      prices: s.prices.slice(startIdx),
-      marketCaps: s.market_caps.slice(startIdx),
-      realizedCaps: s.realized_caps.slice(startIdx),
-      mvrv: s.mvrv.slice(startIdx),
-      zCum: s.z_score_cumulative.slice(startIdx),
-      zGlob: s.z_score_global.slice(startIdx),
+      dates: s.dates.slice(startIdx, endIdx),
+      prices: s.prices.slice(startIdx, endIdx),
+      marketCaps: s.market_caps.slice(startIdx, endIdx),
+      realizedCaps: s.realized_caps.slice(startIdx, endIdx),
+      mvrv: s.mvrv.slice(startIdx, endIdx),
+      zCum: s.z_score_cumulative.slice(startIdx, endIdx),
+      zGlob: s.z_score_global.slice(startIdx, endIdx),
     };
+  }
+
+  function computeZScoreBounds(zValues, liveZ, includeLive, isFullAllCum) {
+    let minVal = Infinity;
+    let maxVal = -Infinity;
+    for (const v of zValues) {
+      if (v !== null && Number.isFinite(v)) {
+        if (v < minVal) minVal = v;
+        if (v > maxVal) maxVal = v;
+      }
+    }
+    if (includeLive && liveZ !== null && Number.isFinite(liveZ)) {
+      minVal = Math.min(minVal, liveZ);
+      maxVal = Math.max(maxVal, liveZ);
+    }
+    if (!Number.isFinite(minVal) || !Number.isFinite(maxVal)) {
+      return [-1.0, 4.0];
+    }
+
+    if (state.yScale === "low") {
+      return [Math.min(-1.0, Math.floor((minVal - 0.2) * 10) / 10), Math.max(4.0, Math.ceil((maxVal + 0.3) * 10) / 10)];
+    }
+    if (state.yScale === "cycles") {
+      return [Math.min(-1.0, Math.floor(minVal - 0.3)), Math.max(10.0, Math.ceil(maxVal + 0.5))];
+    }
+    if (state.yScale === "full") {
+      return [Math.min(-1.2, Math.floor(minVal - 0.5)), Math.max(8.5, Math.ceil(maxVal + 1.0))];
+    }
+
+    // Mode "auto" : vrai ajustement serré sur la période affichée (pas de plancher artificiel à 8.5 !)
+    if (isFullAllCum) {
+      const capTop = liveZ !== null && Number.isFinite(liveZ) ? Math.max(10.5, Math.ceil(liveZ + 1.0)) : 10.5;
+      return [Math.min(-1.2, Math.floor((minVal - 0.3) * 10) / 10), capTop];
+    }
+
+    const rawSpan = Math.max(maxVal - minVal, 0.5);
+    const pad = Math.max(rawSpan * 0.16, 0.12);
+    let bottomBound = minVal - pad;
+    let topBound = maxVal + pad;
+
+    // Assurer une lisibilité confortable si la plage est quasi plate
+    if (topBound - bottomBound < 0.6) {
+      const mid = (topBound + bottomBound) / 2;
+      bottomBound = mid - 0.3;
+      topBound = mid + 0.3;
+    }
+
+    return [Math.floor(bottomBound * 20) / 20, Math.ceil(topBound * 20) / 20];
   }
 
   function renderChart(payload) {
@@ -257,32 +390,36 @@
       return;
     }
 
+    syncToolbarState();
+
     const isMobile = window.innerWidth < 640;
     const slice = buildSeriesSlice(payload);
     const live = payload.live;
-
-    els.stdModeGroup.classList.toggle("hidden", state.view !== "zscore");
-    els.spike2010Label.classList.toggle(
-      "hidden",
-      !(state.view === "zscore" && state.stdMode === "cumulative" && state.range === "all")
-    );
-    els.btcOverlayLabel.classList.toggle("hidden", state.view === "caps");
+    const lastHistDate = payload.series.dates[payload.series.dates.length - 1];
+    const includeLive =
+      Boolean(live) &&
+      (!state.customXRange || live.date <= state.customXRange[1] || state.customXRange[1] >= lastHistDate);
 
     const traces = [];
     const shapes = [];
     let y2Config = null;
 
+    const bottomMargin = state.showRangeSlider
+      ? (isMobile ? 104 : 90)
+      : (isMobile ? 68 : 42);
+
     const baseLayout = {
       paper_bgcolor: "#0e1420",
       plot_bgcolor: "#0e1420",
+      dragmode: "pan",
       font: {
         color: "#cbd5e1",
         family: "-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif",
         size: isMobile ? 10.5 : 12,
       },
       margin: isMobile
-        ? { l: 38, r: 44, t: 16, b: 68 }
-        : { l: 62, r: 66, t: 30, b: 42 },
+        ? { l: 42, r: state.showBtcPrice && state.view !== "caps" ? 44 : 14, t: 14, b: bottomMargin }
+        : { l: 62, r: state.showBtcPrice && state.view !== "caps" ? 66 : 24, t: 30, b: bottomMargin },
       hovermode: "x unified",
       hoverlabel: {
         bgcolor: "#111827",
@@ -294,7 +431,7 @@
             orientation: "h",
             x: 0.5,
             xanchor: "center",
-            y: -0.18,
+            y: state.showRangeSlider ? -0.34 : -0.18,
             yanchor: "top",
             bgcolor: "rgba(0,0,0,0)",
             font: { size: 10.5 },
@@ -312,6 +449,12 @@
         showspikes: !isMobile,
         spikecolor: "rgba(226, 232, 240, 0.35)",
         spikethickness: 1,
+        rangeslider: {
+          visible: state.showRangeSlider,
+          thickness: 0.1,
+          bgcolor: "#0b0f17",
+          bordercolor: "#1f2937",
+        },
       },
     };
 
@@ -319,86 +462,65 @@
       const zValues = state.stdMode === "cumulative" ? slice.zCum : slice.zGlob;
       const zLabel = state.stdMode === "cumulative" ? "MVRV Z-Score (σ cum.)" : "MVRV Z-Score (σ glob.)";
       const liveZ = live ? (state.stdMode === "cumulative" ? live.z_score_cumulative : live.z_score_global) : null;
-
-      let dataMax = 7.5;
-      let dataMin = -1.0;
-      for (const v of zValues) {
-        if (v !== null && Number.isFinite(v)) {
-          if (v > dataMax) dataMax = v;
-          if (v < dataMin) dataMin = v;
-        }
-      }
-      if (liveZ !== null && Number.isFinite(liveZ)) {
-        dataMax = Math.max(dataMax, liveZ);
-        dataMin = Math.min(dataMin, liveZ);
-      }
-
-      const cap2010Spike =
+      const isFullAllCum =
         state.stdMode === "cumulative" &&
         state.range === "all" &&
-        !state.includeSpike2010;
+        !state.customXRange;
 
-      const topBound = cap2010Spike
-        ? Math.max(10.5, liveZ !== null && Number.isFinite(liveZ) ? Math.ceil(liveZ + 1.5) : 10.5)
-        : Math.max(8.5, Math.ceil(dataMax + 1));
-      const bottomBound = Math.min(-1.2, Math.floor(dataMin - 0.5));
+      const [bottomBound, topBound] = computeZScoreBounds(zValues, liveZ, includeLive, isFullAllCum);
 
-      shapes.push(
-        {
+      // Bandes colorées vert (< 0.1) et rouge (> 6.0) uniquement si dans la plage visible
+      if (bottomBound < 0.1) {
+        shapes.push({
           type: "rect",
           xref: "paper",
           yref: "y",
           x0: 0,
           x1: 1,
-          y0: Math.min(bottomBound, -1.5),
-          y1: 0.1,
-          fillcolor: "rgba(34, 197, 94, 0.15)",
+          y0: bottomBound,
+          y1: Math.min(0.1, topBound),
+          fillcolor: "rgba(34, 197, 94, 0.14)",
           line: { width: 0 },
           layer: "below",
-        },
-        {
+        });
+      }
+      if (topBound > 6.0) {
+        shapes.push({
           type: "rect",
           xref: "paper",
           yref: "y",
           x0: 0,
           x1: 1,
-          y0: 6.0,
+          y0: Math.max(6.0, bottomBound),
           y1: topBound,
           fillcolor: "rgba(239, 68, 68, 0.15)",
           line: { width: 0 },
           layer: "below",
-        },
-        {
-          type: "line",
-          xref: "paper",
-          yref: "y",
-          x0: 0,
-          x1: 1,
-          y0: 0,
-          y1: 0,
-          line: { color: "rgba(34, 197, 94, 0.55)", width: 1, dash: "dash" },
-        },
-        {
-          type: "line",
-          xref: "paper",
-          yref: "y",
-          x0: 0,
-          x1: 1,
-          y0: 6,
-          y1: 6,
-          line: { color: "rgba(239, 68, 68, 0.55)", width: 1, dash: "dash" },
-        },
-        {
-          type: "line",
-          xref: "paper",
-          yref: "y",
-          x0: 0,
-          x1: 1,
-          y0: 7,
-          y1: 7,
-          line: { color: "rgba(239, 68, 68, 0.35)", width: 1, dash: "dot" },
+        });
+      }
+
+      // Lignes de repère visibles
+      const refLines = [
+        { y: 0, color: "rgba(34, 197, 94, 0.65)", width: 1.2, dash: "dash" },
+        { y: 1.5, color: "rgba(234, 179, 8, 0.32)", width: 1, dash: "dot" },
+        { y: 3.5, color: "rgba(249, 115, 22, 0.35)", width: 1, dash: "dot" },
+        { y: 6, color: "rgba(239, 68, 68, 0.6)", width: 1.1, dash: "dash" },
+        { y: 7, color: "rgba(239, 68, 68, 0.35)", width: 1, dash: "dot" },
+      ];
+      for (const line of refLines) {
+        if (line.y >= bottomBound && line.y <= topBound) {
+          shapes.push({
+            type: "line",
+            xref: "paper",
+            yref: "y",
+            x0: 0,
+            x1: 1,
+            y0: line.y,
+            y1: line.y,
+            line: { color: line.color, width: line.width, dash: line.dash },
+          });
         }
-      );
+      }
 
       if (state.showBtcPrice) {
         traces.push({
@@ -408,7 +530,7 @@
           yaxis: "y2",
           type: "scatter",
           mode: "lines",
-          line: { color: "rgba(148, 163, 184, 0.52)", width: 1.3 },
+          line: { color: "rgba(148, 163, 184, 0.48)", width: 1.3 },
           hovertemplate: "$%{y:,.0f}<extra>Prix BTC</extra>",
         });
       }
@@ -419,11 +541,13 @@
         y: zValues,
         type: "scatter",
         mode: "lines",
-        line: { color: "#f97316", width: isMobile ? 1.8 : 2.1 },
+        line: { color: "#f97316", width: state.focusZScore ? (isMobile ? 2.1 : 2.5) : (isMobile ? 1.8 : 2.1) },
+        fill: state.focusZScore ? "tozeroy" : "none",
+        fillcolor: state.focusZScore ? "rgba(249, 115, 22, 0.14)" : undefined,
         hovertemplate: "%{y:.2f}<extra>Z-Score</extra>",
       });
 
-      if (live && liveZ !== null && Number.isFinite(liveZ)) {
+      if (includeLive && liveZ !== null && Number.isFinite(liveZ) && slice.dates.length) {
         const lastDate = slice.dates[slice.dates.length - 1];
         const lastZ = zValues[zValues.length - 1];
         if (live.date > lastDate && lastZ !== null) {
@@ -434,7 +558,7 @@
             type: "scatter",
             mode: "lines",
             showlegend: false,
-            line: { color: "#f7931a", width: 1.6, dash: "dot" },
+            line: { color: "#f7931a", width: 1.7, dash: "dot" },
             hoverinfo: "skip",
           });
         }
@@ -489,7 +613,7 @@
         line: { color: "#38bdf8", width: 2.0 },
         hovertemplate: "$%{y:,.0f}<extra>Realized Cap</extra>",
       });
-      if (live) {
+      if (includeLive) {
         traces.push({
           name: "Market Cap (spot)",
           x: [live.date],
@@ -557,7 +681,7 @@
         hovertemplate: "%{y:.2f}x<extra>MVRV</extra>",
       });
 
-      if (live) {
+      if (includeLive) {
         traces.push({
           name: "MVRV (spot)",
           x: [live.date],
@@ -600,8 +724,74 @@
       responsive: true,
       displaylogo: false,
       displayModeBar: !isMobile,
-      modeBarButtonsToRemove: ["lasso2d", "select2d"],
+      modeBarButtonsToRemove: ["lasso2d", "select2d", "autoScale2d"],
+      scrollZoom: false,
     });
+  }
+
+  function getActiveDateRange() {
+    if (!state.payload || !state.payload.series.dates.length) return null;
+    const dates = state.payload.series.dates;
+    const endDate = state.customXRange
+      ? state.customXRange[1]
+      : (state.payload.live ? state.payload.live.date : dates[dates.length - 1]);
+
+    if (state.customXRange) {
+      return [parseIsoDateMs(state.customXRange[0]), parseIsoDateMs(endDate)];
+    }
+
+    const slice = buildSeriesSlice(state.payload);
+    if (!slice.dates.length) return null;
+    return [parseIsoDateMs(slice.dates[0]), parseIsoDateMs(endDate)];
+  }
+
+  function zoomChart(factor) {
+    if (!state.payload) return;
+    const dates = state.payload.series.dates;
+    const minHistMs = parseIsoDateMs(dates[0]);
+    const maxHistMs = parseIsoDateMs(state.payload.live ? state.payload.live.date : dates[dates.length - 1]);
+    const active = getActiveDateRange();
+    if (!active) return;
+
+    const [curStart, curEnd] = active;
+    const curSpan = Math.max(curEnd - curStart, 14 * DAY_MS);
+    const fullSpan = Math.max(maxHistMs - minHistMs, 14 * DAY_MS);
+    const nextSpan = clamp(curSpan * factor, 14 * DAY_MS, fullSpan);
+
+    if (nextSpan >= fullSpan * 0.98) {
+      state.customXRange = null;
+      state.range = "all";
+    } else {
+      // Ancré sur la droite (données les plus récentes) pour ne jamais perdre le point du jour
+      const nextEnd = curEnd;
+      let nextStart = nextEnd - nextSpan;
+      if (nextStart < minHistMs) {
+        nextStart = minHistMs;
+      }
+      state.customXRange = [msToIsoDate(nextStart), msToIsoDate(nextEnd)];
+    }
+    renderChart(state.payload);
+  }
+
+  function resetZoom() {
+    state.customXRange = null;
+    if (state.payload) {
+      renderChart(state.payload);
+    }
+  }
+
+  function toggleFocusMode() {
+    if (!state.focusZScore) {
+      state.prevShowBtcPrice = state.showBtcPrice;
+      state.focusZScore = true;
+      state.view = "zscore";
+      state.showBtcPrice = false;
+      state.yScale = "auto";
+    } else {
+      state.focusZScore = false;
+      state.showBtcPrice = state.prevShowBtcPrice;
+    }
+    renderAll();
   }
 
   function renderAll() {
@@ -687,10 +877,15 @@
       }
     });
 
+    els.focusZScoreBtn.addEventListener("click", toggleFocusMode);
+
     document.querySelectorAll("[data-view]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        state.view = btn.getAttribute("data-view");
-        document.querySelectorAll("[data-view]").forEach((b) => b.classList.toggle("active", b === btn));
+        const nextView = btn.getAttribute("data-view");
+        state.view = nextView;
+        if (nextView !== "zscore") {
+          state.focusZScore = false;
+        }
         renderAll();
       });
     });
@@ -698,7 +893,6 @@
     document.querySelectorAll("[data-std]").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.stdMode = btn.getAttribute("data-std");
-        document.querySelectorAll("[data-std]").forEach((b) => b.classList.toggle("active", b === btn));
         renderAll();
       });
     });
@@ -706,7 +900,16 @@
     document.querySelectorAll("[data-range]").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.range = btn.getAttribute("data-range");
-        document.querySelectorAll("[data-range]").forEach((b) => b.classList.toggle("active", b === btn));
+        state.customXRange = null;
+        if (state.payload) {
+          renderChart(state.payload);
+        }
+      });
+    });
+
+    document.querySelectorAll("[data-yscale]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.yScale = btn.getAttribute("data-yscale");
         if (state.payload) {
           renderChart(state.payload);
         }
@@ -715,19 +918,25 @@
 
     els.btcOverlayToggle.addEventListener("change", () => {
       state.showBtcPrice = els.btcOverlayToggle.checked;
+      if (state.showBtcPrice) {
+        state.focusZScore = false;
+      }
       if (state.payload) {
         renderChart(state.payload);
       }
     });
 
-    els.spike2010Toggle.addEventListener("change", () => {
-      state.includeSpike2010 = els.spike2010Toggle.checked;
+    els.rangeSliderToggle.addEventListener("change", () => {
+      state.showRangeSlider = els.rangeSliderToggle.checked;
       if (state.payload) {
         renderChart(state.payload);
       }
     });
 
-    // Relecture passive du fichier statique lorsque l'app revient au premier plan
+    els.zoomInBtn.addEventListener("click", () => zoomChart(0.5));
+    els.zoomOutBtn.addEventListener("click", () => zoomChart(2.0));
+    els.resetZoomBtn.addEventListener("click", resetZoom);
+
     document.addEventListener("visibilitychange", () => {
       if (
         document.visibilityState === "visible" &&
@@ -748,7 +957,6 @@
       }, 180);
     });
 
-    // Vérification passive périodique du fichier statique (zéro appel API externe)
     setInterval(() => {
       if (document.visibilityState === "visible" && !state.isLoading) {
         loadData(true);

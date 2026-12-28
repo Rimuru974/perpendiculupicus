@@ -1,4 +1,4 @@
-const CACHE_NAME = "mvrv-pwa-v2";
+const CACHE_NAME = "mvrv-pwa-v3";
 const APP_SHELL = [
   "./",
   "./index.html",

@@ -89,42 +89,96 @@
       </article>
     </section>
 
+    <section id="cycle-gauge" class="card gauge-card" aria-label="Position dans le cycle MVRV Z-Score">
+      <div class="gauge-header">
+        <span class="gauge-title">Position dans le cycle (MVRV Z-Score)</span>
+        <span id="gauge-readout" class="gauge-readout tabular">—</span>
+      </div>
+      <div class="gauge-track-wrap">
+        <div class="gauge-track" role="img" aria-label="Barre des zones MVRV Z-Score de -1 à 8+">
+          <span class="gauge-seg gauge-green" style="width:12.22%"></span>
+          <span class="gauge-seg gauge-lime" style="width:15.56%"></span>
+          <span class="gauge-seg gauge-yellow" style="width:22.22%"></span>
+          <span class="gauge-seg gauge-orange" style="width:27.78%"></span>
+          <span class="gauge-seg gauge-red" style="width:22.22%"></span>
+        </div>
+        <div id="gauge-marker" class="gauge-marker" style="left:11%">
+          <span class="gauge-pin"></span>
+        </div>
+      </div>
+      <div class="gauge-ticks tabular" aria-hidden="true">
+        <span style="left:0%">-1</span>
+        <span style="left:12.22%">0,1</span>
+        <span style="left:27.78%">1,5</span>
+        <span style="left:50%">3,5</span>
+        <span style="left:77.78%">6</span>
+        <span style="left:100%">8+</span>
+      </div>
+    </section>
+
     <section class="card chart-card">
       <div class="chart-toolbar">
-        <div class="segmented" role="group" aria-label="Vue du graphique">
-          <button type="button" class="seg-btn active" data-view="zscore">Z-Score</button>
-          <button type="button" class="seg-btn" data-view="caps">Market vs Realized</button>
-          <button type="button" class="seg-btn" data-view="mvrv">Ratio MVRV</button>
-        </div>
+        <div class="toolbar-row toolbar-top">
+          <div class="segmented" role="group" aria-label="Vue du graphique">
+            <button type="button" class="seg-btn active" data-view="zscore">Z-Score</button>
+            <button type="button" class="seg-btn" data-view="caps">Market vs Realized</button>
+            <button type="button" class="seg-btn" data-view="mvrv">Ratio MVRV</button>
+          </div>
 
-        <div class="chart-right-controls">
+          <button id="focus-zscore-btn" type="button" class="btn-focus" aria-pressed="false">
+            <span aria-hidden="true">◎</span>
+            <span>Focus Z-Score</span>
+          </button>
+
           <div id="std-mode-group" class="segmented segmented-sm" role="group" aria-label="Mode d'écart-type">
             <button type="button" class="seg-btn active" data-std="cumulative"><span class="math-sym">σ</span> Cumulatif</button>
             <button type="button" class="seg-btn" data-std="global"><span class="math-sym">σ</span> Global</button>
           </div>
 
-          <label class="toggle-check" id="spike-2010-label">
-            <input type="checkbox" id="spike-2010-toggle" />
-            <span>Inclure pic 2010</span>
-          </label>
-
           <label class="toggle-check" id="btc-overlay-label">
             <input type="checkbox" id="btc-overlay-toggle" checked />
             <span>Prix BTC (log)</span>
           </label>
+        </div>
 
+        <div class="toolbar-row toolbar-bottom">
           <div class="segmented segmented-sm" role="group" aria-label="Période">
+            <button type="button" class="seg-btn" data-range="30">30J</button>
             <button type="button" class="seg-btn" data-range="90">90J</button>
             <button type="button" class="seg-btn" data-range="365">1A</button>
             <button type="button" class="seg-btn" data-range="730">2A</button>
             <button type="button" class="seg-btn" data-range="1460">4A</button>
             <button type="button" class="seg-btn active" data-range="all">Tout</button>
           </div>
+
+          <div id="yscale-group" class="control-cluster" role="group" aria-label="Échelle verticale Z-Score">
+            <span class="cluster-label">Échelle Y</span>
+            <div class="segmented segmented-sm">
+              <button type="button" class="seg-btn active" data-yscale="auto">Auto</button>
+              <button type="button" class="seg-btn" data-yscale="low">Bas (-1 à 4)</button>
+              <button type="button" class="seg-btn" data-yscale="cycles">Cycles (-1 à 10)</button>
+              <button type="button" class="seg-btn" data-yscale="full">Pic 2010</button>
+            </div>
+          </div>
+
+          <div class="nav-cluster" role="group" aria-label="Navigation graphique">
+            <button id="zoom-in-btn" type="button" class="nav-btn" title="Zoomer (+)" aria-label="Zoomer">+</button>
+            <button id="zoom-out-btn" type="button" class="nav-btn" title="Dézoomer (−)" aria-label="Dézoomer">−</button>
+            <button id="reset-zoom-btn" type="button" class="nav-btn nav-btn-text" title="Réinitialiser la vue">↺ Réinitialiser</button>
+            <label class="toggle-check toggle-compact" title="Afficher le curseur de période sous le graphique">
+              <input type="checkbox" id="rangeslider-toggle" />
+              <span>Curseur</span>
+            </label>
+          </div>
         </div>
       </div>
 
       <div id="main-chart" class="chart-container" aria-live="polite">
         <div class="chart-placeholder">Chargement de la courbe historique…</div>
+      </div>
+
+      <div class="chart-hint">
+        Astuce : glissez sur le graphique pour vous déplacer, utilisez <strong>+ / −</strong> pour zoomer ou <strong>Focus Z-Score</strong> pour masquer le prix BTC.
       </div>
 
       <div class="zone-legend">

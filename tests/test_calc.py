@@ -290,6 +290,23 @@ class TestPwaAssetsAndSafety(unittest.TestCase):
         index_html = (site_dir / "index.html").read_text(encoding="utf-8")
         self.assertIn('name="robots" content="noindex, nofollow, noarchive"', index_html)
 
+    def test_friendly_zscore_controls_present(self) -> None:
+        index_html = (PROJECT_DIR / "site" / "index.html").read_text(encoding="utf-8")
+        for token in (
+            'id="cycle-gauge"',
+            'id="focus-zscore-btn"',
+            'data-yscale="auto"',
+            'data-yscale="low"',
+            'data-yscale="cycles"',
+            'data-yscale="full"',
+            'id="zoom-in-btn"',
+            'id="zoom-out-btn"',
+            'id="reset-zoom-btn"',
+            'id="rangeslider-toggle"',
+            'data-range="30"',
+        ):
+            self.assertIn(token, index_html, f"Contrôle manquant dans index.html : {token}")
+
 
 if __name__ == "__main__":
     unittest.main()
