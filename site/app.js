@@ -281,7 +281,7 @@
         size: isMobile ? 10.5 : 12,
       },
       margin: isMobile
-        ? { l: 42, r: 46, t: 28, b: 36 }
+        ? { l: 38, r: 44, t: 16, b: 68 }
         : { l: 62, r: 66, t: 30, b: 42 },
       hovermode: "x unified",
       hoverlabel: {
@@ -289,13 +289,23 @@
         bordercolor: "#334155",
         font: { color: "#f8fafc", size: isMobile ? 11 : 12 },
       },
-      legend: {
-        orientation: "h",
-        x: 0,
-        y: isMobile ? 1.12 : 1.08,
-        bgcolor: "rgba(0,0,0,0)",
-        font: { size: isMobile ? 10.5 : 12 },
-      },
+      legend: isMobile
+        ? {
+            orientation: "h",
+            x: 0.5,
+            xanchor: "center",
+            y: -0.18,
+            yanchor: "top",
+            bgcolor: "rgba(0,0,0,0)",
+            font: { size: 10.5 },
+          }
+        : {
+            orientation: "h",
+            x: 0,
+            y: 1.08,
+            bgcolor: "rgba(0,0,0,0)",
+            font: { size: 12 },
+          },
       xaxis: {
         gridcolor: "rgba(148, 163, 184, 0.1)",
         zeroline: false,

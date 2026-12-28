@@ -687,6 +687,17 @@ body {
     font-size: 12px;
   }
   .data-table {
-    font-size: 12px;
+    font-size: 11.5px;
+  }
+  .data-table th,
+  .data-table td {
+    padding: 7px 5px;
+  }
+  .data-table th:nth-child(3),
+  .data-table td:nth-child(3) {
+    display: none;
+  }
+  .z-chip {
+    min-width: 44px;
   }
 }
