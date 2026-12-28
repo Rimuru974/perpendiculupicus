@@ -310,6 +310,9 @@ class TestPwaAssetsAndSafety(unittest.TestCase):
             self.assertIn(token, index_html, f"Contrôle manquant dans index.html : {token}")
         app_js = (PROJECT_DIR / "site" / "app.js").read_text(encoding="utf-8")
         self.assertIn("scrollZoom: true", app_js)
+        self.assertNotIn("showspikes: !isMobile", app_js)
+        self.assertIn("crosshair-overlay", app_js)
+        self.assertIn("plotly_hover", app_js)
 
 
 if __name__ == "__main__":

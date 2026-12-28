@@ -20,6 +20,7 @@
     showRangeSlider: false,
     dragMode: "zoom",        // "zoom" | "pan"
     layoutRevision: 0,
+    plotlyEventsBound: false,
     customXRange: null,      // [startIsoDate, endIsoDate] when using + / − zoom buttons
     isLoading: false,
     lastFetchAtMs: 0,
@@ -414,12 +415,14 @@
       : (isMobile ? 68 : 42);
 
     state.layoutRevision += 1;
+    hideCrosshair();
 
     const baseLayout = {
       paper_bgcolor: "#0e1420",
       plot_bgcolor: "#0e1420",
       dragmode: state.dragMode,
       datarevision: state.layoutRevision,
+      hoverdistance: 50,
       font: {
         color: "#cbd5e1",
         family: "-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif",
@@ -456,9 +459,7 @@
         zeroline: false,
         autorange: !state.customXRange,
         range: state.customXRange ? state.customXRange.slice() : undefined,
-        showspikes: !isMobile,
-        spikecolor: "rgba(226, 232, 240, 0.35)",
-        spikethickness: 1,
+        showspikes: false,
         rangeslider: {
           visible: state.showRangeSlider,
           thickness: 0.1,
@@ -737,6 +738,114 @@
       modeBarButtonsToRemove: ["lasso2d", "select2d", "autoScale2d"],
       scrollZoom: true,
     });
+
+    ensureCrosshairOverlay();
+    bindPlotlyCrosshairEvents();
+  }
+
+  function ensureCrosshairOverlay() {
+    let svg = els.mainChart.querySelector(".crosshair-overlay");
+    if (!svg) {
+      const ns = "http://www.w3.org/2000/svg";
+      svg = document.createElementNS(ns, "svg");
+      svg.classList.add("crosshair-overlay", "hidden");
+      svg.setAttribute("aria-hidden", "true");
+
+      const vLine = document.createElementNS(ns, "line");
+      vLine.classList.add("crosshair-v");
+
+      const hLine = document.createElementNS(ns, "line");
+      hLine.classList.add("crosshair-h");
+
+      const dot = document.createElementNS(ns, "circle");
+      dot.classList.add("crosshair-dot");
+      dot.setAttribute("r", "5");
+
+      svg.appendChild(vLine);
+      svg.appendChild(hLine);
+      svg.appendChild(dot);
+    }
+    els.mainChart.appendChild(svg);
+    return svg;
+  }
+
+  function hideCrosshair() {
+    const svg = els.mainChart.querySelector(".crosshair-overlay");
+    if (svg) {
+      svg.classList.add("hidden");
+    }
+  }
+
+  function updateCrosshairFromHover(eventData) {
+    if (!eventData || !Array.isArray(eventData.points) || !eventData.points.length) {
+      hideCrosshair();
+      return;
+    }
+
+    // Priorité à la courbe principale de l'axe gauche (MVRV Z-Score / Market Cap / Ratio MVRV)
+    const primaryLinePt = eventData.points.find(
+      (p) => p.yaxis && p.yaxis._id === "y" && p.data && p.data.mode === "lines"
+    );
+    const primaryAxisPt = eventData.points.find((p) => p.yaxis && p.yaxis._id === "y");
+    const pt = primaryLinePt || primaryAxisPt || eventData.points[0];
+
+    if (!pt || !pt.xaxis || !pt.yaxis) {
+      hideCrosshair();
+      return;
+    }
+
+    const xRaw = typeof pt.xaxis.d2p === "function" ? pt.xaxis.d2p(pt.x) : pt.xaxis.l2p(pt.x);
+    const yRaw = typeof pt.yaxis.d2p === "function" ? pt.yaxis.d2p(pt.y) : pt.yaxis.l2p(pt.y);
+    const left = pt.xaxis._offset;
+    const right = left + pt.xaxis._length;
+    const top = pt.yaxis._offset;
+    const bottom = top + pt.yaxis._length;
+    const px = left + xRaw;
+    const py = top + yRaw;
+
+    if (
+      !Number.isFinite(px) ||
+      !Number.isFinite(py) ||
+      !Number.isFinite(left) ||
+      !Number.isFinite(right) ||
+      !Number.isFinite(top) ||
+      !Number.isFinite(bottom) ||
+      px < left - 2 ||
+      px > right + 2 ||
+      py < top - 2 ||
+      py > bottom + 2
+    ) {
+      hideCrosshair();
+      return;
+    }
+
+    const svg = ensureCrosshairOverlay();
+    const vLine = svg.querySelector(".crosshair-v");
+    const hLine = svg.querySelector(".crosshair-h");
+    const dot = svg.querySelector(".crosshair-dot");
+
+    vLine.setAttribute("x1", px.toFixed(1));
+    vLine.setAttribute("x2", px.toFixed(1));
+    vLine.setAttribute("y1", top.toFixed(1));
+    vLine.setAttribute("y2", bottom.toFixed(1));
+
+    hLine.setAttribute("x1", left.toFixed(1));
+    hLine.setAttribute("x2", right.toFixed(1));
+    hLine.setAttribute("y1", py.toFixed(1));
+    hLine.setAttribute("y2", py.toFixed(1));
+
+    dot.setAttribute("cx", px.toFixed(1));
+    dot.setAttribute("cy", py.toFixed(1));
+
+    svg.classList.remove("hidden");
+  }
+
+  function bindPlotlyCrosshairEvents() {
+    if (state.plotlyEventsBound || typeof els.mainChart.on !== "function") return;
+    state.plotlyEventsBound = true;
+    els.mainChart.on("plotly_hover", updateCrosshairFromHover);
+    els.mainChart.on("plotly_unhover", hideCrosshair);
+    els.mainChart.on("plotly_relayout", hideCrosshair);
   }
 
   function getActiveDateRange() {
