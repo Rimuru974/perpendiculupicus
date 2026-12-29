@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="robots" content="noindex, nofollow, noarchive" />
-  <meta name="theme-color" content="#0b0f17" />
+  <meta name="theme-color" content="#0D2B52" />
   <meta name="description" content="Suivi du MVRV Z-Score du Bitcoin mis à jour automatiquement toutes les 2 heures, installable sur Android." />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -14,13 +14,22 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="./styles.css?v=6" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" />
+  <link rel="stylesheet" href="./styles.css?v=7" />
   <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" defer></script>
-  <script src="./app.js?v=6" defer></script>
+  <script src="./app.js?v=7" defer></script>
 </head>
 <body>
   <div class="app-shell">
     <header class="topbar">
+      <svg class="topbar-wave" viewBox="0 0 1200 120" preserveAspectRatio="none" aria-hidden="true">
+        <line x1="0" y1="34" x2="1200" y2="34" stroke="rgba(220,230,240,0.12)" stroke-width="1" />
+        <path d="M0,92 C210,118 410,48 660,74 C880,96 1040,42 1200,66 L1200,120 L0,120 Z" fill="rgba(7,23,44,0.42)" />
+        <path d="M0,92 C210,118 410,48 660,74 C880,96 1040,42 1200,66" fill="none" stroke="rgba(28,163,168,0.52)" stroke-width="2" />
+        <path d="M0,104 C260,82 520,116 780,88 C980,68 1100,90 1200,82" fill="none" stroke="rgba(220,230,240,0.16)" stroke-width="1.2" />
+      </svg>
       <div class="brand-group">
         <img class="brand-icon" src="./icons/icon-192.png" alt="Logo Bitcoin MVRV Z-Score" width="44" height="44" />
         <div class="brand-text">
@@ -90,36 +99,40 @@
     </section>
 
     <section id="cycle-gauge" class="card gauge-card" aria-label="Position dans le cycle MVRV Z-Score">
-      <div class="gauge-header">
-        <span class="gauge-title">Position dans le cycle (MVRV Z-Score)</span>
-        <span id="gauge-readout" class="gauge-readout tabular">—</span>
-      </div>
-      <div class="gauge-track-wrap">
-        <div class="gauge-track" role="img" aria-label="Barre des zones MVRV Z-Score de -1 à 8+">
-          <span class="gauge-seg gauge-green" style="width:12.22%"></span>
-          <span class="gauge-seg gauge-lime" style="width:15.56%"></span>
-          <span class="gauge-seg gauge-yellow" style="width:22.22%"></span>
-          <span class="gauge-seg gauge-orange" style="width:27.78%"></span>
-          <span class="gauge-seg gauge-red" style="width:22.22%"></span>
-        </div>
-        <div id="gauge-marker" class="gauge-marker" style="left:11%">
-          <span class="gauge-pin"></span>
+      <div class="gauge-banner">
+        <div class="gauge-header">
+          <span class="gauge-title">Position dans le cycle (MVRV Z-Score)</span>
+          <span id="gauge-readout" class="gauge-readout tabular">—</span>
         </div>
       </div>
-      <div class="gauge-ticks tabular" aria-hidden="true">
-        <span style="left:0%">-1</span>
-        <span style="left:12.22%">0,1</span>
-        <span style="left:27.78%">1,5</span>
-        <span style="left:50%">3,5</span>
-        <span style="left:77.78%">6</span>
-        <span style="left:100%">8+</span>
+      <div class="gauge-body">
+        <div class="gauge-track-wrap">
+          <div class="gauge-track" role="img" aria-label="Barre des zones MVRV Z-Score de -1 à 8+">
+            <span class="gauge-seg gauge-green" style="width:12.22%"></span>
+            <span class="gauge-seg gauge-lime" style="width:15.56%"></span>
+            <span class="gauge-seg gauge-yellow" style="width:22.22%"></span>
+            <span class="gauge-seg gauge-orange" style="width:27.78%"></span>
+            <span class="gauge-seg gauge-red" style="width:22.22%"></span>
+          </div>
+          <div id="gauge-marker" class="gauge-marker" style="left:11%">
+            <span class="gauge-pin"></span>
+          </div>
+        </div>
+        <div class="gauge-ticks tabular" aria-hidden="true">
+          <span style="left:0%">-1</span>
+          <span style="left:12.22%">0,1</span>
+          <span style="left:27.78%">1,5</span>
+          <span style="left:50%">3,5</span>
+          <span style="left:77.78%">6</span>
+          <span style="left:100%">8+</span>
+        </div>
       </div>
     </section>
 
     <section class="card chart-card">
       <div class="chart-toolbar">
         <div class="toolbar-row toolbar-top">
-          <div class="segmented" role="group" aria-label="Vue du graphique">
+          <div class="segmented view-segmented" role="group" aria-label="Vue du graphique">
             <button type="button" class="seg-btn active" data-view="zscore">Z-Score</button>
             <button type="button" class="seg-btn" data-view="caps">Market vs Realized</button>
             <button type="button" class="seg-btn" data-view="mvrv">Ratio MVRV</button>
@@ -142,7 +155,7 @@
         </div>
 
         <div class="toolbar-row toolbar-bottom">
-          <div class="segmented segmented-sm" role="group" aria-label="Période">
+          <div class="segmented segmented-sm range-segmented" role="group" aria-label="Période">
             <button type="button" class="seg-btn" data-range="30">30J</button>
             <button type="button" class="seg-btn" data-range="90">90J</button>
             <button type="button" class="seg-btn" data-range="365">1A</button>
@@ -162,7 +175,7 @@
           </div>
 
           <div class="nav-cluster" role="group" aria-label="Navigation graphique">
-            <div class="segmented segmented-sm" role="group" aria-label="Mode du curseur">
+            <div class="segmented segmented-sm drag-segmented" role="group" aria-label="Mode du curseur">
               <button type="button" class="seg-btn" data-dragmode="inspect">Curseur</button>
               <button type="button" class="seg-btn active" data-dragmode="zoom">Zoom</button>
               <button type="button" class="seg-btn" data-dragmode="pan">Déplacer</button>
@@ -196,7 +209,7 @@
         <span class="legend-item"><i class="swatch swatch-yellow"></i><strong>1,5 – 3,5</strong> — Expansion</span>
         <span class="legend-item"><i class="swatch swatch-orange"></i><strong>3,5 – 6,0</strong> — Euphorie</span>
         <span class="legend-item"><i class="swatch swatch-red"></i><strong>Zone rouge (&gt; 6,0)</strong> — Surchauffe</span>
-        <span class="legend-item"><i class="swatch swatch-live"></i><strong>Dernier relevé</strong> — Spot pré-calculé</span>
+        <span class="legend-item"><i class="swatch swatch-live"></i><strong>Dernier relevé</strong> — Prix en direct (10 s)</span>
       </div>
     </section>
 
@@ -225,42 +238,18 @@
           </table>
         </div>
       </article>
-
-      <article class="card methodology-card">
-        <div class="card-head">
-          <h2>Méthodologie &amp; Architecture 0 €</h2>
-          <span class="card-meta">MAJ auto toutes les 2 h</span>
-        </div>
-
-        <div class="formula-box">
-          <code>MVRV Z-Score = (Market Cap − Realized Cap) / σ(Market Cap)</code>
-        </div>
-
-        <ul class="method-list">
-          <li>
-            <strong>Données on-chain quotidiennes :</strong> issues gratuitement de
-            <em>Coin Metrics Community API</em> (<code>PriceUSD</code>, <code>CapMrktCurUSD</code>,
-            <code>CapMVRVCur</code>, <code>SplyCur</code>) depuis juillet 2010. La <em>Realized Cap</em> est
-            reconstruite exactement via <code>CapMrktCurUSD / CapMVRVCur</code>.
-          </li>
-          <li>
-            <strong>Zéro appel API depuis votre téléphone :</strong> un seul robot cloud (GitHub Actions)
-            met à jour le fichier statique <code>mvrv.json</code> <strong>toutes les 2 heures</strong>
-            (12 appels/jour au total, même avec 1 000+ utilisateurs). Le bouton <strong>Actualiser</strong>
-            recharge uniquement ce dernier relevé publié.
-          </li>
-          <li>
-            <strong>Installer sur Android :</strong> ouvrez cette page dans <strong>Chrome</strong> →
-            appuyez sur <strong>Installer l’app</strong> (ou menu <strong>⋮</strong> →
-            <em>Installer l’application</em>) pour l’avoir en plein écran sur votre écran d’accueil, avec mode hors-ligne.
-          </li>
-        </ul>
-
-        <div class="source-footnote" id="source-footnote">
-          Sources : Coin Metrics Community API &amp; prix spot public (pré-calculé côté cloud).
-        </div>
-      </article>
     </section>
+
+    <footer class="ocean-footer">
+      <span class="footer-brand">
+        <span class="footer-dot" aria-hidden="true"></span>
+        <span>Bitcoin MVRV Z-Score</span>
+      </span>
+      <span class="footer-sep" aria-hidden="true">•</span>
+      <span class="footer-mono">Prix en direct (10 s)</span>
+      <span class="footer-sep" aria-hidden="true">•</span>
+      <span class="footer-mono">MVRV Z-Score (2 h)</span>
+    </footer>
   </div>
 </body>
 </html>

@@ -107,17 +107,18 @@ def _sd_bitcoin_b(px: float, py: float) -> float:
 
 
 def _render_icon(size: int, maskable: bool = False) -> bytes:
-    bg_dark: ColorRGBA = (11.0, 15.0, 23.0, 1.0)      # #0b0f17
-    bg_navy: ColorRGBA = (20.0, 28.0, 44.0, 1.0)      # #141c2c
-    orange_hi: ColorRGBA = (255.0, 168.0, 45.0, 1.0)  # bright btc orange
-    orange_lo: ColorRGBA = (217.0, 119.0, 6.0, 1.0)   # #d97706
-    green_ring: ColorRGBA = (34.0, 197.0, 94.0, 0.72) # subtle zone-verte accent
-    glyph_dark: ColorRGBA = (11.0, 15.0, 23.0, 1.0)   # crisp dark B on orange badge
+    # Palette Côte Ouest de La Réunion
+    bg_deep: ColorRGBA = (7.0, 23.0, 44.0, 1.0)         # #07172C Fosse / Ombre
+    bg_primary: ColorRGBA = (13.0, 43.0, 82.0, 1.0)      # #0D2B52 Bleu Côte Ouest
+    bg_cobalt: ColorRGBA = (30.0, 79.0, 138.0, 1.0)      # #1E4F8A Cobalt 16h
+    turquoise: ColorRGBA = (28.0, 163.0, 168.0, 1.0)     # #1CA3A8 Sillage Turquoise
+    foam: ColorRGBA = (247.0, 250.0, 252.0, 1.0)         # #F7FAFC Écume Pure
+    mist: ColorRGBA = (220.0, 230.0, 240.0, 1.0)         # #DCE6F0 Brume Salée
 
     aa = 1.35 / size
-    badge_radius = 0.44 if maskable else 0.56
-    ring_radius = badge_radius + (0.068 if maskable else 0.082)
-    ring_half_w = 0.020 if maskable else 0.024
+    badge_radius = 0.42 if maskable else 0.52
+    ring_radius = badge_radius + (0.072 if maskable else 0.088)
+    ring_half_w = 0.020 if maskable else 0.023
     glyph_scale = badge_radius * 1.42
 
     raw_rows = bytearray()
@@ -127,43 +128,82 @@ def _render_icon(size: int, maskable: bool = False) -> bytes:
         for x in range(size):
             nx = ((x + 0.5) / size) * 2.0 - 1.0  # -1..1
 
-            # Fond dégradé radial sombre
+            # Fond dégradé océan profond : Cobalt 16h -> Bleu Côte Ouest -> Fosse / Ombre
+            grad_bg = _clamp(0.5 * (ny + 1.0) * 0.8 + 0.5 * (nx + 1.0) * 0.2)
+            if grad_bg < 0.48:
+                col = _mix(bg_cobalt, bg_primary, grad_bg / 0.48)
+            else:
+                col = _mix(bg_primary, bg_deep, (grad_bg - 0.48) / 0.52)
+
+            # Lumière rasante 16h en haut à gauche + halo turquoise subtil
             dist_center = math.hypot(nx, ny)
-            col = _mix(bg_navy, bg_dark, _clamp(dist_center * 0.95))
+            sheen = math.exp(-(((nx + 0.35) ** 2 + (ny + 0.55) ** 2) / 0.75)) * 0.18
+            col = _alpha_over(col, (mist[0], mist[1], mist[2], sheen))
+            glow = math.exp(-((dist_center / (badge_radius * 1.65)) ** 2) * 2.0) * 0.22
+            col = _alpha_over(col, (turquoise[0], turquoise[1], turquoise[2], glow))
 
-            # Légère lueur orange ambiante derrière le badge
-            glow = math.exp(-((dist_center / (badge_radius * 1.55)) ** 2) * 2.2) * 0.26
-            col = _alpha_over(col, (247.0, 147.0, 26.0, glow))
+            # Vague d'étrave asymétrique en partie basse + filet Sillage Turquoise & écume
+            wave_y = 0.52 - 0.11 * math.sin((nx + 0.28) * 2.15) - 0.05 * math.cos(nx * 4.2 - 0.4)
+            d_wave = ny - wave_y
+            wave_fill_a = _clamp(0.5 + d_wave / (aa * 1.4))
+            if wave_fill_a > 0.0:
+                wave_col = _mix(bg_primary, bg_deep, _clamp((ny - 0.35) * 1.3))
+                col = _alpha_over(col, (wave_col[0], wave_col[1], wave_col[2], 0.78 * wave_fill_a))
 
-            # Pour l'icône standard, léger cadre aux coins arrondis
+            # Filet Sillage Turquoise longeant la crête de la vague
+            d_crest = abs(d_wave) - (0.011 if maskable else 0.013)
+            crest_a = _clamp(0.5 - d_crest / aa) * 0.72
+            if crest_a > 0.0:
+                col = _alpha_over(col, (turquoise[0], turquoise[1], turquoise[2], crest_a))
+
+            # Éclat d'écume fine juste au-dessus de la crête centrale
+            d_foam = abs(d_wave + 0.017) - 0.006
+            foam_fade = _clamp(1.0 - abs(nx - 0.08) * 1.15)
+            foam_a = _clamp(0.5 - d_foam / aa) * 0.42 * foam_fade
+            if foam_a > 0.0:
+                col = _alpha_over(col, (foam[0], foam[1], foam[2], foam_a))
+
+            # Seconde vague lointaine encore plus douce en tout bas
+            wave2_y = 0.72 + 0.065 * math.sin((nx - 0.4) * 2.7)
+            d_wave2 = ny - wave2_y
+            w2_a = _clamp(0.5 + d_wave2 / (aa * 1.5)) * 0.55
+            if w2_a > 0.0:
+                col = _alpha_over(col, (bg_deep[0], bg_deep[1], bg_deep[2], w2_a))
+
+            # Pour l'icône standard, léger cadre aux coins arrondis en Brume Salée
             if not maskable:
                 border_d = abs(_sd_rounded_box(nx, ny, 0.96, 0.96, 0.36)) - 0.012
-                border_a = _clamp(0.5 - border_d / aa) * 0.14
+                border_a = _clamp(0.5 - border_d / aa) * 0.22
                 if border_a > 0.0:
-                    col = _alpha_over(col, (255.0, 255.0, 255.0, border_a))
+                    col = _alpha_over(col, (mist[0], mist[1], mist[2], border_a))
 
-            # Anneau d'accent vert/orange (rappel visuel des zones MVRV)
+            # Anneau concentrique Sillage Turquoise mêlé à Brume Salée sur l'arc supérieur
             d_ring = abs(_sd_circle(nx, ny, 0.0, 0.0, ring_radius)) - ring_half_w
             ring_a = _clamp(0.5 - d_ring / aa)
             if ring_a > 0.0:
                 angle = math.atan2(ny, nx)  # -pi..pi
-                # Bas-gauche vert, haut-droit orange/rouge
-                mix_t = _clamp(0.5 + 0.5 * math.sin(angle - 0.6))
-                ring_col = _mix(green_ring, (239.0, 68.0, 68.0, 0.72), mix_t)
-                col = _alpha_over(col, (ring_col[0], ring_col[1], ring_col[2], ring_col[3] * ring_a))
+                mix_t = _clamp(0.5 - 0.5 * math.sin(angle))  # haut = Brume Salée, bas = Turquoise
+                ring_col = _mix(turquoise, mist, mix_t * 0.65)
+                col = _alpha_over(col, (ring_col[0], ring_col[1], ring_col[2], 0.88 * ring_a))
 
-            # Badge circulaire Bitcoin orange avec dégradé diagonal
+            # Médaillon central Bleu Côte Ouest -> Cobalt 16h cerclé de Brume Salée
             d_badge = _sd_circle(nx, ny, 0.0, 0.0, badge_radius)
             badge_a = _clamp(0.5 - d_badge / aa)
             if badge_a > 0.0:
-                grad_t = _clamp(0.5 + (nx + ny) / (badge_radius * 2.4))
-                badge_col = _mix(orange_hi, orange_lo, grad_t)
-                # Reflet subtil en haut du badge
-                hi = _clamp(1.0 - math.hypot(nx + 0.08, ny + 0.16) / (badge_radius * 1.15)) * 0.22
-                badge_col = _mix(badge_col, (255.0, 240.0, 200.0, 1.0), hi)
+                grad_t = _clamp(0.5 + (nx + ny) / (badge_radius * 2.2))
+                badge_col = _mix(bg_cobalt, bg_primary, grad_t)
+                # Reflet subtil de lumière rasante 16h en haut à gauche du médaillon
+                hi = _clamp(1.0 - math.hypot(nx + 0.10, ny + 0.16) / (badge_radius * 1.15)) * 0.18
+                badge_col = _mix(badge_col, foam, hi)
                 col = _alpha_over(col, (badge_col[0], badge_col[1], badge_col[2], badge_a))
 
-                # Symbole ₿ légèrement incliné (-10°)
+                # Liseré intérieur fin du médaillon
+                d_rim = abs(d_badge + (0.011 if maskable else 0.012)) - (0.010 if maskable else 0.011)
+                rim_a = _clamp(0.5 - d_rim / aa) * 0.62 * badge_a
+                if rim_a > 0.0:
+                    col = _alpha_over(col, (mist[0], mist[1], mist[2], rim_a))
+
+                # Symbole ₿ légèrement incliné (-10°) en Écume Pure (#F7FAFC)
                 ang = math.radians(10.0)
                 ca, sa = math.cos(ang), math.sin(ang)
                 gx = (nx * ca - ny * sa) / glyph_scale
@@ -171,7 +211,7 @@ def _render_icon(size: int, maskable: bool = False) -> bytes:
                 d_glyph = _sd_bitcoin_b(gx, gy) * glyph_scale
                 glyph_a = _clamp(0.5 - d_glyph / aa) * badge_a
                 if glyph_a > 0.0:
-                    col = _alpha_over(col, (glyph_dark[0], glyph_dark[1], glyph_dark[2], glyph_a))
+                    col = _alpha_over(col, (foam[0], foam[1], foam[2], glyph_a))
 
             raw_rows.append(int(_clamp(col[0], 0.0, 255.0) + 0.5))
             raw_rows.append(int(_clamp(col[1], 0.0, 255.0) + 0.5))

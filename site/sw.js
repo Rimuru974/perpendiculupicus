@@ -1,9 +1,9 @@
-const CACHE_NAME = "mvrv-pwa-v6";
+const CACHE_NAME = "mvrv-pwa-v7";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./styles.css?v=6",
-  "./app.js?v=6",
+  "./styles.css?v=7",
+  "./app.js?v=7",
   "./manifest.webmanifest",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
@@ -40,8 +40,12 @@ self.addEventListener("fetch", (event) => {
 
   const url = new URL(req.url);
 
-  // Cache-first / stale-while-revalidate pour Plotly (mode hors-ligne après 1ère visite)
-  if (url.hostname === "cdn.plot.ly") {
+  // Cache-first / stale-while-revalidate pour Plotly et Google Fonts (hors-ligne après 1ère visite)
+  if (
+    url.hostname === "cdn.plot.ly" ||
+    url.hostname === "fonts.googleapis.com" ||
+    url.hostname === "fonts.gstatic.com"
+  ) {
     event.respondWith(
       caches.open(CACHE_NAME).then(async (cache) => {
         const cached = await cache.match(req);

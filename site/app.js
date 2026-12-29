@@ -1,10 +1,62 @@
 (() => {
   "use strict";
 
-  const APP_VERSION = "v6";
+  const APP_VERSION = "v7";
   const DATA_URL = "./data/mvrv.json";
+
+  const ZONE_PALETTE_LIGHT = {
+    undervalued: { text: "#0F766E", bg: "rgba(15, 118, 110, 0.12)", border: "rgba(15, 118, 110, 0.35)" },
+    accumulation: { text: "#3F6212", bg: "rgba(101, 163, 13, 0.12)", border: "rgba(101, 163, 13, 0.35)" },
+    neutral: { text: "#A16207", bg: "rgba(202, 138, 4, 0.12)", border: "rgba(202, 138, 4, 0.35)" },
+    elevated: { text: "#C2410C", bg: "rgba(234, 88, 12, 0.12)", border: "rgba(234, 88, 12, 0.35)" },
+    overheated: { text: "#B91C1C", bg: "rgba(220, 38, 38, 0.11)", border: "rgba(220, 38, 38, 0.35)" },
+    unknown: { text: "#3A5475", bg: "#EFF4F9", border: "#DCE6F0" },
+  };
+
+  const ZONE_PALETTE_DARK = {
+    undervalued: { text: "#5EEAD4", bg: "rgba(28, 163, 168, 0.22)", border: "rgba(94, 234, 212, 0.55)" },
+    accumulation: { text: "#BEF264", bg: "rgba(132, 204, 22, 0.20)", border: "rgba(190, 242, 100, 0.50)" },
+    neutral: { text: "#FDE047", bg: "rgba(234, 179, 8, 0.20)", border: "rgba(253, 224, 71, 0.50)" },
+    elevated: { text: "#FDBA74", bg: "rgba(249, 115, 22, 0.22)", border: "rgba(253, 186, 116, 0.55)" },
+    overheated: { text: "#FCA5A5", bg: "rgba(239, 68, 68, 0.22)", border: "rgba(252, 165, 165, 0.55)" },
+    unknown: { text: "#DCE6F0", bg: "rgba(220, 230, 240, 0.15)", border: "rgba(220, 230, 240, 0.40)" },
+  };
+
+  function getZoneStyle(zoneId, surface = "light") {
+    const table = surface === "dark" ? ZONE_PALETTE_DARK : ZONE_PALETTE_LIGHT;
+    return table[zoneId] || table.unknown;
+  }
+
+  function zoneIdForZ(z) {
+    if (z === null || z === undefined || !Number.isFinite(z)) return "unknown";
+    if (z < 0.1) return "undervalued";
+    if (z < 1.5) return "accumulation";
+    if (z < 3.5) return "neutral";
+    if (z < 6.0) return "elevated";
+    return "overheated";
+  }
   const AUTO_CHECK_MS = 30 * 60 * 1000;
   const FOREGROUND_COOLDOWN_MS = 5 * 60 * 1000;
+  const LIVE_POLL_BASE_MS = 10 * 1000;
+  const LIVE_POLL_MAX_MS = 60 * 1000;
+  const LIVE_FETCH_TIMEOUT_MS = 6000;
+  const SPOT_PROVIDERS = [
+    {
+      name: "Coinbase",
+      url: "https://api.coinbase.com/v2/prices/BTC-USD/spot",
+      parse: (data) => Number(data && data.data && data.data.amount),
+    },
+    {
+      name: "Kraken",
+      url: "https://api.kraken.com/0/public/Ticker?pair=XBTUSD",
+      parse: (data) => {
+        const result = data && data.result;
+        if (!result || typeof result !== "object") return NaN;
+        const firstPair = Object.values(result)[0];
+        return Number(firstPair && firstPair.c && firstPair.c[0]);
+      },
+    },
+  ];
   const GAUGE_MIN = -1.0;
   const GAUGE_MAX = 8.0;
   const DAY_MS = 24 * 60 * 60 * 1000;
@@ -35,6 +87,10 @@
     isLoading: false,
     lastFetchAtMs: 0,
     deferredInstallPrompt: null,
+    liveTimerId: null,
+    livePollMs: LIVE_POLL_BASE_MS,
+    liveFetchInFlight: false,
+    spotTraceIndices: { markerIdx: -1, segmentIdx: -1 },
   };
 
   const els = {
@@ -121,6 +177,127 @@
     }).format(d);
   }
 
+  function fmtTimeSecFr(isoTs) {
+    if (!isoTs) return "—";
+    const d = new Date(isoTs);
+    if (Number.isNaN(d.getTime())) return isoTs;
+    return new Intl.DateTimeFormat("fr-FR", {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    }).format(d);
+  }
+
+  function computePopulationStd(values) {
+    let count = 0;
+    let mean = 0;
+    let m2 = 0;
+    for (let i = 0; i < values.length; i += 1) {
+      const val = values[i];
+      if (!Number.isFinite(val)) continue;
+      count += 1;
+      const delta = val - mean;
+      mean += delta / count;
+      const delta2 = val - mean;
+      m2 += delta * delta2;
+    }
+    if (count === 0) return 0;
+    return Math.sqrt(Math.max(m2 / count, 0));
+  }
+
+  function classifyZoneClient(zScore) {
+    if (zScore === null || zScore === undefined || !Number.isFinite(zScore)) {
+      return { id: "unknown", label: "Indisponible", color: "#94a3b8" };
+    }
+    if (zScore < 0.1) {
+      return { id: "undervalued", label: "Zone verte • Sous-évalué", color: "#22c55e" };
+    }
+    if (zScore < 1.5) {
+      return { id: "accumulation", label: "Accumulation", color: "#84cc16" };
+    }
+    if (zScore < 3.5) {
+      return { id: "neutral", label: "Neutre / Expansion", color: "#eab308" };
+    }
+    if (zScore < 6.0) {
+      return { id: "elevated", label: "Zone haute / Euphorie", color: "#f97316" };
+    }
+    return { id: "overheated", label: "Zone rouge • Surchauffe", color: "#ef4444" };
+  }
+
+  function buildClientLivePoint(payload, livePrice, source, fetchedAtIso) {
+    const closed = payload && payload.latest_closed;
+    const series = payload && payload.series;
+    if (!closed || !series || !Array.isArray(series.dates) || !series.dates.length) {
+      return null;
+    }
+    if (!Number.isFinite(livePrice) || livePrice <= 0) return null;
+
+    const effectiveLiveDate = new Date().toISOString().slice(0, 10);
+    const lastIdx = series.dates.length - 1;
+    const lastDate = series.dates[lastIdx];
+    const liveSupply = closed.supply_btc;
+    const liveRc = closed.realized_cap_usd;
+    const liveMc = livePrice * liveSupply;
+    const liveMvrv = liveMc / liveRc;
+    const liveRp = liveRc / liveSupply;
+
+    let liveMcSeries;
+    let refDate = null;
+    let refPrice = null;
+    let refZCum = null;
+
+    if (effectiveLiveDate > lastDate) {
+      liveMcSeries = series.market_caps.concat([liveMc]);
+      refDate = closed.date;
+      refPrice = closed.price_usd;
+      refZCum = closed.z_score_cumulative;
+    } else {
+      liveMcSeries = series.market_caps.slice(0, -1).concat([liveMc]);
+      if (lastIdx >= 1) {
+        refDate = series.dates[lastIdx - 1];
+        refPrice = series.prices[lastIdx - 1];
+        refZCum = series.z_score_cumulative[lastIdx - 1];
+      }
+    }
+
+    const liveStd = computePopulationStd(liveMcSeries);
+    const liveZCum =
+      liveStd > 0 && liveMcSeries.length >= 2 ? (liveMc - liveRc) / liveStd : null;
+    const liveZGlob = liveStd > 0 ? (liveMc - liveRc) / liveStd : null;
+
+    let zDelta24h = null;
+    let priceDeltaPct24h = null;
+    if (refZCum !== null && liveZCum !== null && Number.isFinite(refZCum)) {
+      zDelta24h = liveZCum - refZCum;
+    }
+    if (refPrice !== null && Number.isFinite(refPrice) && refPrice > 0) {
+      priceDeltaPct24h = ((livePrice - refPrice) / refPrice) * 100;
+    }
+
+    return {
+      date: effectiveLiveDate,
+      price_usd: livePrice,
+      market_cap_usd: liveMc,
+      realized_cap_usd: liveRc,
+      realized_price_usd: liveRp,
+      supply_btc: liveSupply,
+      mvrv: liveMvrv,
+      std_cumulative: liveStd,
+      std_global: liveStd,
+      z_score_cumulative: liveZCum,
+      z_score_global: liveZGlob,
+      zone: classifyZoneClient(liveZCum),
+      z_score_delta_24h: zDelta24h,
+      price_delta_pct_24h: priceDeltaPct24h,
+      reference_date: refDate,
+      source,
+      fetched_at: fetchedAtIso,
+      realized_cap_date: lastDate,
+      is_live: true,
+      is_realtime: true,
+    };
+  }
+
   function parseIsoDateMs(isoDate) {
     return Date.parse(`${isoDate.slice(0, 10)}T00:00:00Z`);
   }
@@ -202,11 +379,12 @@
     els.kpiZMode.textContent = state.stdMode === "cumulative" ? "σ cum." : "σ glob.";
     els.kpiZValue.textContent = fmtNum(zVal, 2);
 
-    const zone = active.zone || { label: "—", color: "#94a3b8" };
+    const zone = active.zone || { id: "unknown", label: "—", color: "#DCE6F0" };
+    const zoneStyle = getZoneStyle(zone.id || zoneIdForZ(zVal), "dark");
     els.kpiZonePill.textContent = zone.label;
-    els.kpiZonePill.style.color = zone.color;
-    els.kpiZonePill.style.borderColor = hexToRgba(zone.color, 0.55);
-    els.kpiZonePill.style.backgroundColor = hexToRgba(zone.color, 0.14);
+    els.kpiZonePill.style.color = zoneStyle.text;
+    els.kpiZonePill.style.borderColor = zoneStyle.border;
+    els.kpiZonePill.style.backgroundColor = zoneStyle.bg;
 
     updateGauge(zVal, zone);
 
@@ -219,7 +397,13 @@
     }
 
     els.kpiPriceValue.textContent = fmtUsd(active.price_usd, active.price_usd >= 1000 ? 0 : 2);
-    els.kpiPriceSource.textContent = live ? `Spot • ${live.source}` : "Clôture CM";
+    if (live) {
+      els.kpiPriceSource.textContent = live.is_realtime
+        ? `Direct • ${live.source}`
+        : `Spot • ${live.source}`;
+    } else {
+      els.kpiPriceSource.textContent = "Clôture CM";
+    }
     if (live && live.price_delta_pct_24h !== null && live.price_delta_pct_24h !== undefined) {
       const cls = live.price_delta_pct_24h >= 0 ? "delta-pos" : "delta-neg";
       els.kpiPriceSub.innerHTML =
@@ -245,14 +429,21 @@
       showWarning("");
     }
 
-    els.statusText.textContent =
-      `${APP_VERSION} • MAJ auto ${intervalHours} h • Relevé : ${updatedLabel} • Realized Cap au ${fmtDateFr(closed.date)}`;
+    if (live && live.is_realtime) {
+      els.statusText.textContent =
+        `${APP_VERSION} • Direct 10 s • ${fmtTimeSecFr(live.fetched_at)} • MVRV au ${fmtDateFr(closed.date)}`;
+    } else {
+      els.statusText.textContent =
+        `${APP_VERSION} • MAJ auto ${intervalHours} h • Relevé : ${updatedLabel} • Realized Cap au ${fmtDateFr(closed.date)}`;
+    }
     els.historyMeta.textContent =
       `${meta.record_count.toLocaleString("fr-FR")} jours (${fmtDateFr(meta.history_start)} – ${fmtDateFr(meta.history_end)})`;
-    els.sourceFootnote.textContent =
-      `${APP_VERSION} • Fichier statique généré le ${fmtDateTimeFr(meta.generated_at)} • Sources : ${meta.history_source}` +
-      (live ? ` & spot ${live.source}.` : ".") +
-      " Zéro appel API externe depuis cet appareil.";
+    if (els.sourceFootnote) {
+      els.sourceFootnote.textContent =
+        `${APP_VERSION} • Fichier statique généré le ${fmtDateTimeFr(meta.generated_at)} • Sources : ${meta.history_source}` +
+        (live ? ` & spot ${live.source}.` : ".") +
+        " Zéro appel API externe depuis cet appareil.";
+    }
   }
 
   function updateRecentTable(payload) {
@@ -273,7 +464,8 @@
     els.recentTableBody.innerHTML = rows
       .map((row) => {
         const zVal = state.stdMode === "cumulative" ? row.z_score_cumulative : row.z_score_global;
-        const zoneColor = (row.zone && row.zone.color) || "#e5e7eb";
+        const zoneId = (row.zone && row.zone.id) || zoneIdForZ(zVal);
+        const zStyle = getZoneStyle(zoneId, "light");
         const isLive = Boolean(row.is_live);
         return `
           <tr class="${isLive ? "row-live" : ""}">
@@ -283,7 +475,7 @@
             <td class="num tabular">${fmtUsd(row.price_usd, 0)}</td>
             <td class="num tabular">${fmtUsd(row.realized_price_usd, 0)}</td>
             <td class="num tabular">${fmtNum(row.mvrv, 2)}x</td>
-            <td class="num tabular"><span class="z-chip" style="color:${zoneColor}">${fmtNum(zVal, 2)}</span></td>
+            <td class="num tabular"><span class="z-chip" style="color:${zStyle.text};background:${zStyle.bg};border-color:${zStyle.border}">${fmtNum(zVal, 2)}</span></td>
           </tr>
         `;
       })
@@ -323,12 +515,7 @@
   }
 
   function zoneColorForZ(z) {
-    if (z === null || z === undefined || !Number.isFinite(z)) return "#94a3b8";
-    if (z < 0.1) return "#22c55e";
-    if (z < 1.5) return "#84cc16";
-    if (z < 3.5) return "#eab308";
-    if (z < 6.0) return "#f97316";
-    return "#ef4444";
+    return getZoneStyle(zoneIdForZ(z), "light").text;
   }
 
   function buildRenderedPrimaryPoints(slice, live, includeLive) {
@@ -396,10 +583,10 @@
       );
       parts.push(`<span class="ro-item">BTC : <span class="ro-val">${fmtUsd(ptInfo.price, 0)}</span></span>`);
     } else if (state.view === "caps") {
-      parts.push(`<span class="ro-item">Market : <span class="ro-val" style="color:#f7931a">${fmtCap(ptInfo.marketCap)}</span></span>`);
-      parts.push(`<span class="ro-item">Realized : <span class="ro-val" style="color:#38bdf8">${fmtCap(ptInfo.realizedCap)}</span></span>`);
+      parts.push(`<span class="ro-item">Market : <span class="ro-val" style="color:#0D2B52">${fmtCap(ptInfo.marketCap)}</span></span>`);
+      parts.push(`<span class="ro-item">Realized : <span class="ro-val" style="color:#0E6B70">${fmtCap(ptInfo.realizedCap)}</span></span>`);
     } else {
-      parts.push(`<span class="ro-item">MVRV : <span class="ro-val" style="color:#38bdf8">${fmtNum(ptInfo.mvrv, 2)}x</span></span>`);
+      parts.push(`<span class="ro-item">MVRV : <span class="ro-val" style="color:#1E4F8A">${fmtNum(ptInfo.mvrv, 2)}x</span></span>`);
       parts.push(`<span class="ro-item">BTC : <span class="ro-val">${fmtUsd(ptInfo.price, 0)}</span></span>`);
     }
     els.crosshairReadout.innerHTML = parts.join("");
@@ -524,6 +711,7 @@
     const traces = [];
     const shapes = [];
     let y2Config = null;
+    state.spotTraceIndices = { markerIdx: -1, segmentIdx: -1 };
 
     const bottomMargin = state.showRangeSlider
       ? (isMobile ? 104 : 90)
@@ -534,14 +722,14 @@
     state.renderedPrimaryPoints = buildRenderedPrimaryPoints(slice, live, includeLive);
 
     const baseLayout = {
-      paper_bgcolor: "#0e1420",
-      plot_bgcolor: "#0e1420",
+      paper_bgcolor: "#FFFFFF",
+      plot_bgcolor: "#F7FAFC",
       dragmode: getPlotlyDragMode(),
       datarevision: state.layoutRevision,
       hoverdistance: 50,
       font: {
-        color: "#cbd5e1",
-        family: "-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif",
+        color: "#07172C",
+        family: "Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif",
         size: isMobile ? 10.5 : 12,
       },
       margin: isMobile
@@ -549,9 +737,9 @@
         : { l: 62, r: state.showBtcPrice && state.view !== "caps" ? 66 : 24, t: 30, b: bottomMargin },
       hovermode: "x unified",
       hoverlabel: {
-        bgcolor: "#111827",
-        bordercolor: "#334155",
-        font: { color: "#f8fafc", size: isMobile ? 11 : 12 },
+        bgcolor: "#FFFFFF",
+        bordercolor: "#0D2B52",
+        font: { color: "#07172C", size: isMobile ? 11 : 12 },
       },
       legend: isMobile
         ? {
@@ -561,17 +749,18 @@
             y: state.showRangeSlider ? -0.34 : -0.18,
             yanchor: "top",
             bgcolor: "rgba(0,0,0,0)",
-            font: { size: 10.5 },
+            font: { size: 10.5, color: "#0D2B52" },
           }
         : {
             orientation: "h",
             x: 0,
             y: 1.08,
             bgcolor: "rgba(0,0,0,0)",
-            font: { size: 12 },
+            font: { size: 12, color: "#0D2B52" },
           },
       xaxis: {
-        gridcolor: "rgba(148, 163, 184, 0.1)",
+        gridcolor: "rgba(13, 43, 82, 0.08)",
+        linecolor: "#DCE6F0",
         zeroline: false,
         autorange: !state.customXRange,
         range: state.customXRange ? state.customXRange.slice() : undefined,
@@ -579,8 +768,8 @@
         rangeslider: {
           visible: state.showRangeSlider,
           thickness: 0.1,
-          bgcolor: "#0b0f17",
-          bordercolor: "#1f2937",
+          bgcolor: "#F7FAFC",
+          bordercolor: "#DCE6F0",
         },
       },
     };
@@ -606,7 +795,7 @@
           x1: 1,
           y0: bottomBound,
           y1: Math.min(0.1, topBound),
-          fillcolor: "rgba(34, 197, 94, 0.14)",
+          fillcolor: "rgba(16, 185, 129, 0.11)",
           line: { width: 0 },
           layer: "below",
         });
@@ -620,7 +809,7 @@
           x1: 1,
           y0: Math.max(6.0, bottomBound),
           y1: topBound,
-          fillcolor: "rgba(239, 68, 68, 0.15)",
+          fillcolor: "rgba(220, 38, 38, 0.10)",
           line: { width: 0 },
           layer: "below",
         });
@@ -628,11 +817,11 @@
 
       // Lignes de repère visibles
       const refLines = [
-        { y: 0, color: "rgba(34, 197, 94, 0.65)", width: 1.2, dash: "dash" },
-        { y: 1.5, color: "rgba(234, 179, 8, 0.32)", width: 1, dash: "dot" },
-        { y: 3.5, color: "rgba(249, 115, 22, 0.35)", width: 1, dash: "dot" },
-        { y: 6, color: "rgba(239, 68, 68, 0.6)", width: 1.1, dash: "dash" },
-        { y: 7, color: "rgba(239, 68, 68, 0.35)", width: 1, dash: "dot" },
+        { y: 0, color: "rgba(15, 118, 110, 0.6)", width: 1.2, dash: "dash" },
+        { y: 1.5, color: "rgba(161, 98, 7, 0.32)", width: 1, dash: "dot" },
+        { y: 3.5, color: "rgba(194, 65, 12, 0.35)", width: 1, dash: "dot" },
+        { y: 6, color: "rgba(185, 28, 28, 0.55)", width: 1.1, dash: "dash" },
+        { y: 7, color: "rgba(185, 28, 28, 0.32)", width: 1, dash: "dot" },
       ];
       for (const line of refLines) {
         if (line.y >= bottomBound && line.y <= topBound) {
@@ -657,7 +846,7 @@
           yaxis: "y2",
           type: "scatter",
           mode: "lines",
-          line: { color: "rgba(148, 163, 184, 0.48)", width: 1.3 },
+          line: { color: "rgba(30, 79, 138, 0.42)", width: 1.3 },
           hovertemplate: "$%{y:,.0f}<extra>Prix BTC</extra>",
         });
       }
@@ -668,9 +857,9 @@
         y: zValues,
         type: "scatter",
         mode: "lines",
-        line: { color: "#f97316", width: state.focusZScore ? (isMobile ? 2.1 : 2.5) : (isMobile ? 1.8 : 2.1) },
+        line: { color: "#0D2B52", width: state.focusZScore ? (isMobile ? 2.2 : 2.6) : (isMobile ? 1.9 : 2.2) },
         fill: state.focusZScore ? "tozeroy" : "none",
-        fillcolor: state.focusZScore ? "rgba(249, 115, 22, 0.14)" : undefined,
+        fillcolor: state.focusZScore ? "rgba(30, 79, 138, 0.13)" : undefined,
         hovertemplate: "%{y:.2f}<extra>Z-Score</extra>",
       });
 
@@ -678,6 +867,7 @@
         const lastDate = slice.dates[slice.dates.length - 1];
         const lastZ = zValues[zValues.length - 1];
         if (live.date > lastDate && lastZ !== null) {
+          state.spotTraceIndices.segmentIdx = traces.length;
           traces.push({
             name: "Projection spot",
             x: [lastDate, live.date],
@@ -685,10 +875,11 @@
             type: "scatter",
             mode: "lines",
             showlegend: false,
-            line: { color: "#f7931a", width: 1.7, dash: "dot" },
+            line: { color: "#1CA3A8", width: 1.8, dash: "dot" },
             hoverinfo: "skip",
           });
         }
+        state.spotTraceIndices.markerIdx = traces.length;
         traces.push({
           name: `Spot (${live.source})`,
           x: [live.date],
@@ -696,24 +887,24 @@
           type: "scatter",
           mode: "markers",
           marker: {
-            color: "#f7931a",
+            color: "#1CA3A8",
             size: isMobile ? 9 : 11,
-            line: { color: "#ffffff", width: 2 },
+            line: { color: "#0D2B52", width: 2.2 },
           },
           hovertemplate: `%{y:.2f} (Prix: $${live.price_usd.toLocaleString("en-US", { maximumFractionDigits: 0 })})<extra>Spot</extra>`,
         });
       }
 
       baseLayout.yaxis = {
-        title: isMobile ? undefined : { text: "MVRV Z-Score", font: { color: "#fdba74" } },
-        gridcolor: "rgba(148, 163, 184, 0.12)",
+        title: isMobile ? undefined : { text: "MVRV Z-Score", font: { color: "#0D2B52" } },
+        gridcolor: "rgba(13, 43, 82, 0.08)",
         zeroline: false,
         range: [bottomBound, topBound],
       };
 
       if (state.showBtcPrice) {
         y2Config = {
-          title: isMobile ? undefined : { text: "Prix BTC (USD, log)", font: { color: "#94a3b8" } },
+          title: isMobile ? undefined : { text: "Prix BTC (USD, log)", font: { color: "#3A5475" } },
           overlaying: "y",
           side: "right",
           type: "log",
@@ -728,7 +919,7 @@
         y: slice.marketCaps,
         type: "scatter",
         mode: "lines",
-        line: { color: "#f7931a", width: 2.0 },
+        line: { color: "#0D2B52", width: 2.2 },
         hovertemplate: "$%{y:,.0f}<extra>Market Cap</extra>",
       });
       traces.push({
@@ -737,10 +928,11 @@
         y: slice.realizedCaps,
         type: "scatter",
         mode: "lines",
-        line: { color: "#38bdf8", width: 2.0 },
+        line: { color: "#1CA3A8", width: 2.2 },
         hovertemplate: "$%{y:,.0f}<extra>Realized Cap</extra>",
       });
       if (includeLive) {
+        state.spotTraceIndices.markerIdx = traces.length;
         traces.push({
           name: "Market Cap (spot)",
           x: [live.date],
@@ -748,18 +940,18 @@
           type: "scatter",
           mode: "markers",
           marker: {
-            color: "#f7931a",
+            color: "#1CA3A8",
             size: isMobile ? 9 : 11,
-            line: { color: "#ffffff", width: 2 },
+            line: { color: "#0D2B52", width: 2.2 },
           },
           hovertemplate: "$%{y:,.0f}<extra>Spot</extra>",
         });
       }
       baseLayout.yaxis = {
-        title: isMobile ? undefined : { text: "Capitalisation (USD, log)", font: { color: "#cbd5e1" } },
+        title: isMobile ? undefined : { text: "Capitalisation (USD, log)", font: { color: "#0D2B52" } },
         type: "log",
         tickprefix: "$",
-        gridcolor: "rgba(148, 163, 184, 0.12)",
+        gridcolor: "rgba(13, 43, 82, 0.08)",
       };
     } else {
       shapes.push(
@@ -771,7 +963,7 @@
           x1: 1,
           y0: 1,
           y1: 1,
-          line: { color: "rgba(34, 197, 94, 0.6)", width: 1.2, dash: "dash" },
+          line: { color: "rgba(15, 118, 110, 0.6)", width: 1.2, dash: "dash" },
         },
         {
           type: "line",
@@ -781,7 +973,7 @@
           x1: 1,
           y0: 3.5,
           y1: 3.5,
-          line: { color: "rgba(239, 68, 68, 0.55)", width: 1.1, dash: "dash" },
+          line: { color: "rgba(185, 28, 28, 0.55)", width: 1.1, dash: "dash" },
         }
       );
 
@@ -793,7 +985,7 @@
           yaxis: "y2",
           type: "scatter",
           mode: "lines",
-          line: { color: "rgba(148, 163, 184, 0.5)", width: 1.3 },
+          line: { color: "rgba(30, 79, 138, 0.38)", width: 1.3 },
           hovertemplate: "$%{y:,.0f}<extra>Prix BTC</extra>",
         });
       }
@@ -804,11 +996,12 @@
         y: slice.mvrv,
         type: "scatter",
         mode: "lines",
-        line: { color: "#38bdf8", width: isMobile ? 1.8 : 2.0 },
+        line: { color: "#1E4F8A", width: isMobile ? 1.8 : 2.0 },
         hovertemplate: "%{y:.2f}x<extra>MVRV</extra>",
       });
 
       if (includeLive) {
+        state.spotTraceIndices.markerIdx = traces.length;
         traces.push({
           name: "MVRV (spot)",
           x: [live.date],
@@ -816,22 +1009,22 @@
           type: "scatter",
           mode: "markers",
           marker: {
-            color: "#f7931a",
+            color: "#1CA3A8",
             size: isMobile ? 9 : 11,
-            line: { color: "#ffffff", width: 2 },
+            line: { color: "#0D2B52", width: 2.2 },
           },
           hovertemplate: "%{y:.2f}x<extra>Spot</extra>",
         });
       }
 
       baseLayout.yaxis = {
-        title: isMobile ? undefined : { text: "Ratio MVRV (x)", font: { color: "#7dd3fc" } },
-        gridcolor: "rgba(148, 163, 184, 0.12)",
+        title: isMobile ? undefined : { text: "Ratio MVRV (x)", font: { color: "#1E4F8A" } },
+        gridcolor: "rgba(13, 43, 82, 0.08)",
         zeroline: false,
       };
       if (state.showBtcPrice) {
         y2Config = {
-          title: isMobile ? undefined : { text: "Prix BTC (USD, log)", font: { color: "#94a3b8" } },
+          title: isMobile ? undefined : { text: "Prix BTC (USD, log)", font: { color: "#3A5475" } },
           overlaying: "y",
           side: "right",
           type: "log",
@@ -1147,6 +1340,178 @@
     renderAll();
   }
 
+  function updateSpotPointOnChart(livePoint) {
+    if (
+      !livePoint ||
+      typeof window.Plotly === "undefined" ||
+      !els.mainChart ||
+      !Array.isArray(els.mainChart.data)
+    ) {
+      return;
+    }
+
+    const { markerIdx, segmentIdx } = state.spotTraceIndices;
+    if (markerIdx < 0 || !els.mainChart.data[markerIdx]) return;
+
+    const liveZ =
+      state.stdMode === "cumulative"
+        ? livePoint.z_score_cumulative
+        : livePoint.z_score_global;
+
+    let liveY = liveZ;
+    let traceName = `Spot (${livePoint.source})`;
+    let hoverTpl = `%{y:.2f} (Prix: $${livePoint.price_usd.toLocaleString("en-US", { maximumFractionDigits: 0 })})<extra>Spot</extra>`;
+
+    if (state.view === "caps") {
+      liveY = livePoint.market_cap_usd;
+      traceName = "Market Cap (spot)";
+      hoverTpl = "$%{y:,.0f}<extra>Spot</extra>";
+    } else if (state.view === "mvrv") {
+      liveY = livePoint.mvrv;
+      traceName = "MVRV (spot)";
+      hoverTpl = "%{y:.2f}x<extra>Spot</extra>";
+    }
+
+    if (liveY === null || liveY === undefined || !Number.isFinite(liveY)) return;
+
+    try {
+      window.Plotly.restyle(
+        els.mainChart,
+        {
+          x: [[livePoint.date]],
+          y: [[liveY]],
+          name: [traceName],
+          hovertemplate: [hoverTpl],
+        },
+        [markerIdx]
+      );
+
+      if (state.view === "zscore" && segmentIdx >= 0 && els.mainChart.data[segmentIdx]) {
+        const segX = els.mainChart.data[segmentIdx].x;
+        const segY = els.mainChart.data[segmentIdx].y;
+        if (Array.isArray(segX) && segX.length === 2 && Array.isArray(segY) && segY.length === 2) {
+          window.Plotly.restyle(
+            els.mainChart,
+            {
+              x: [[segX[0], livePoint.date]],
+              y: [[segY[0], liveY]],
+            },
+            [segmentIdx]
+          );
+        }
+      }
+    } catch (_err) {
+      // Ne pas interrompre le polling si le graphe est en cours de redimensionnement
+    }
+
+    // Mettre à jour le dernier point live pour la croix (+)
+    if (state.renderedPrimaryPoints.length) {
+      const lastPt = state.renderedPrimaryPoints[state.renderedPrimaryPoints.length - 1];
+      if (lastPt && lastPt.isLive) {
+        lastPt.ms = parseIsoDateMs(livePoint.date);
+        lastPt.x = livePoint.date;
+        lastPt.y = liveY;
+        lastPt.price = livePoint.price_usd;
+        lastPt.mvrv = livePoint.mvrv;
+        lastPt.z = liveZ;
+        lastPt.marketCap = livePoint.market_cap_usd;
+        lastPt.realizedCap = livePoint.realized_cap_usd;
+      }
+    }
+  }
+
+  function applyLiveSpotUpdate(livePoint) {
+    if (!state.payload || !livePoint) return;
+    state.payload.live = livePoint;
+    updateKpis(state.payload);
+    updateRecentTable(state.payload);
+    updateSpotPointOnChart(livePoint);
+  }
+
+  async function fetchLiveSpotFromProviders() {
+    for (const provider of SPOT_PROVIDERS) {
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      const timerId = controller
+        ? setTimeout(() => controller.abort(), LIVE_FETCH_TIMEOUT_MS)
+        : null;
+      try {
+        const res = await fetch(provider.url, {
+          cache: "no-store",
+          signal: controller ? controller.signal : undefined,
+        });
+        if (!res.ok) continue;
+        const json = await res.json();
+        const price = provider.parse(json);
+        if (Number.isFinite(price) && price > 0) {
+          return {
+            price,
+            source: provider.name,
+            fetchedAt: new Date().toISOString(),
+          };
+        }
+      } catch (_err) {
+        continue;
+      } finally {
+        if (timerId !== null) clearTimeout(timerId);
+      }
+    }
+    return null;
+  }
+
+  function stopLivePolling() {
+    if (state.liveTimerId !== null) {
+      clearTimeout(state.liveTimerId);
+      state.liveTimerId = null;
+    }
+  }
+
+  function scheduleNextLivePoll() {
+    stopLivePolling();
+    if (document.visibilityState !== "visible") return;
+    state.liveTimerId = setTimeout(() => {
+      state.liveTimerId = null;
+      pollLiveSpot(false);
+    }, state.livePollMs);
+  }
+
+  async function pollLiveSpot(forceNow = false) {
+    if (!state.payload || state.liveFetchInFlight) return;
+    if (!forceNow && document.visibilityState !== "visible") return;
+
+    state.liveFetchInFlight = true;
+    try {
+      const spot = await fetchLiveSpotFromProviders();
+      if (spot) {
+        state.livePollMs = LIVE_POLL_BASE_MS;
+        const livePoint = buildClientLivePoint(
+          state.payload,
+          spot.price,
+          spot.source,
+          spot.fetchedAt
+        );
+        if (livePoint) {
+          applyLiveSpotUpdate(livePoint);
+        }
+      } else {
+        // Backoff silencieux : conservation du dernier point connu (mvrv.json)
+        state.livePollMs = Math.min(state.livePollMs * 2, LIVE_POLL_MAX_MS);
+      }
+    } finally {
+      state.liveFetchInFlight = false;
+      scheduleNextLivePoll();
+    }
+  }
+
+  function startLivePolling(immediate = true) {
+    stopLivePolling();
+    if (document.visibilityState !== "visible") return;
+    if (immediate) {
+      pollLiveSpot(false);
+    } else {
+      scheduleNextLivePoll();
+    }
+  }
+
   function renderAll() {
     if (!state.payload) return;
     updateKpis(state.payload);
@@ -1166,6 +1531,7 @@
       state.payload = data;
       state.lastFetchAtMs = Date.now();
       renderAll();
+      startLivePolling(true);
     } catch (err) {
       if (!state.payload) {
         els.statusDot.className = "status-dot error";
@@ -1242,6 +1608,8 @@
       }
       if (!state.isLoading) {
         loadData(true);
+      } else {
+        pollLiveSpot(true);
       }
     });
 
@@ -1325,7 +1693,11 @@
           Date.now() - state.lastFetchAtMs > FOREGROUND_COOLDOWN_MS
         ) {
           loadData(true);
+        } else if (state.payload) {
+          startLivePolling(true);
         }
+      } else {
+        stopLivePolling();
       }
     });
 

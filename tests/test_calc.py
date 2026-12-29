@@ -264,10 +264,9 @@ class TestPwaAssetsAndSafety(unittest.TestCase):
 
     def test_relative_paths_and_no_external_api_calls_in_client(self) -> None:
         site_dir = PROJECT_DIR / "site"
+        # L'API on-chain lourde reste strictement réservée au robot GitHub Actions
         forbidden_client_apis = (
             "coinmetrics.io",
-            "coinbase.com",
-            "kraken.com",
             "coingecko.com",
             "binance.com",
         )
@@ -281,6 +280,12 @@ class TestPwaAssetsAndSafety(unittest.TestCase):
         app_js = (site_dir / "app.js").read_text(encoding="utf-8")
         for host in forbidden_client_apis:
             self.assertNotIn(host, app_js, f"Appel API externe interdit côté client : {host}")
+
+        # Polling prix BTC direct (10 s) avec pause automatique en arrière-plan
+        self.assertIn("api.coinbase.com", app_js)
+        self.assertIn("api.kraken.com", app_js)
+        self.assertIn("LIVE_POLL_BASE_MS", app_js)
+        self.assertIn("visibilityState", app_js)
 
     def test_anti_indexing_enabled(self) -> None:
         site_dir = PROJECT_DIR / "site"
